@@ -1,4 +1,4 @@
-Yedit 1.0.2 / MSIX 1.0.2.0 — Windows 11 x64 desktop application.
+Yedit 1.0.5 / MSIX 1.0.5.0 — Windows 11 x64 desktop application.
 
 No account or subscription is needed. No ads or in-app purchases. Core text editing works offline. The package uses Windows 11's system Evergreen WebView2 runtime; it does not download a prerequisite installer on first launch.
 
@@ -8,9 +8,11 @@ The MSIX uses Windows' default app-data and registry virtualization. New app-pri
 
 Suggested checks: launch from Start; open a UTF-8 text file; edit Unicode text and use Ctrl+S; restart with an unfinished draft and verify recovery. Open a Markdown file to inspect local preview. In Yedit, open Mermaid/JSON sources and render the local preview. External tools are optional and not bundled. Ask AI and native WebKit PNG/PDF export are macOS-only in this version; the Windows UI reports their unavailability.
 
-The unsigned upload uses this product's exact Partner Center identity. Temporary test certificates and TEST-ONLY identities are excluded from upload artifacts. Automated packaged-app tests cover activation, Unicode saving, recovery after forced restart, and uninstall. WACK reports overall PASS on disposable test copies on Windows Server 2025. The optional Blocked executables check flags process-launch references in the desktop runtime; this is recorded for review under runFullTrust. Microsoft certification and signing remain pending.
+With Python or a LaTeX engine already installed, run a local source file with a syntax error. Click its diagnostic to open the source file and jump to the reported line and column when available. The full log remains available. Open About to view the version, shortcuts, update check, and optional feedback links.
+
+The unsigned upload uses the assigned Partner Center identity and the released Yedit 1.0.5 Windows executable. Automated checks use a separate disposable package identity and cover activation, Unicode saving, recovery after forced restart, and uninstall.
 
 Support: orhan.gokcol@hotmail.com
 Privacy: https://github.com/gokcol/Editor/blob/main/PRIVACY.md
 
-Update checker in 1.0.2: use Help > Check for Updates or the command palette. Microsoft Store-signed packages query Microsoft Store services; daily checks require opt-in and are off by default. Sideloaded/test-signed packages show Store guidance and do not offer GitHub installers. No documents or file paths are sent, and no update is installed automatically. The only declared capability remains runFullTrust.
+Use Help > Check for Updates or the command palette. Microsoft Store-signed packages query Microsoft Store services. Daily checks are optional and off by default. Checks keep documents and file paths on the device. Users install updates through Microsoft Store.

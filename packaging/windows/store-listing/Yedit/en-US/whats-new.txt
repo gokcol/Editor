@@ -1,1 +1,1 @@
-Yedit 1.0.2 adds Check for Updates in the app menu, Help, About, and the command palette. The Store edition checks Microsoft Store. Optional daily checks are off by default and show a small notice when an update is available. Checks do not send documents or file paths, and updates are never installed silently.
+Click a LaTeX or Python build error to open its source file and jump to the reported line and column when available. The full build log is still available. The redesigned About panel puts the version, shortcuts, and update checks in one place.

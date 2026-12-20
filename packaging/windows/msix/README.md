@@ -1,7 +1,7 @@
 # Microsoft Store packages
 
-The Store packages use the released Windows x64 executables for 7TXT **1.0.4**
-and Yedit **1.0.2**, with MSIX versions **1.0.4.0** and **1.0.2.0** respectively.
+Both Store packages use the released Windows x64 executables for version
+**1.0.5**, with MSIX version **1.0.5.0**.
 They require **Windows 11 (22000+)** and
 use the system Evergreen WebView2 runtime. The separate GitHub NSIS installers
 continue to support Windows 10 and 11.
