@@ -5,6 +5,8 @@ import { getDocument, GlobalWorkerOptions, type PDFDocumentProxy } from 'pdfjs-d
 import pdfWorkerUrl from 'pdfjs-dist/legacy/build/pdf.worker.mjs?url';
 import brandIconUrl from '../src-tauri/icons/7txt-icon.svg?url';
 import './styles.css';
+import '../../shared/about.css';
+import { aboutVersion, openAboutFeedback, readAboutInfo, type AboutInfo } from '../../shared/about';
 import { createRecoveryQueue, flushStableRecovery } from '../../shared/recoveryQueue';
 import { confirmTabClose } from '../../shared/tabClose';
 import { isCloseConfirmationOpen, showCloseConfirmation } from '../../shared/closeConfirmation';
@@ -19,6 +21,7 @@ import { createDeferredTask } from './deferredTask';
 import { setupFileActionMenus } from './fileActionMenus';
 import { visualMarkdownMarkup } from './visualMarkdownMarkup';
 import { visualMarkdownAllowed } from './visualMarkdownSource';
+import { blockAtLine, blockLocation, scrollToBlock, showSourceLocation, sourceLocation, type MarkdownLocation } from './markdownLocation';
 
 type ViewMode = 'edit' | 'split' | 'preview' | 'visual';
 type VisualEditor = Awaited<ReturnType<typeof import('./visualMarkdown').mountVisualMarkdown>>;
@@ -108,7 +111,7 @@ const SESSION_KEY = '7txt:workspace-session:v1';
 const WORKBENCH_STATE_KEY = '7txt:workbench-state:v1';
 const RECOVERY_KEY = '7txt:recovery-drafts:v1';
 const SAVE_TARGET_MISSING_PREFIX = 'SAVE_TARGET_MISSING:';
-const APP_VERSION = '1.0.4';
+const APP_VERSION = '1.0.5';
 const MAX_RECENTS = 14;
 const MAX_FOLDER_BOOKMARKS = 12;
 const MAX_TIMELINE_SNAPSHOTS = 16;
@@ -412,6 +415,9 @@ let tabDrag: { id: string; pointerId: number; startX: number; dragging: boolean 
 let viewMode: ViewMode = savedWorkbenchState.viewMode || 'split';
 let visualEditor: VisualEditor | undefined;
 let visualRequest: { id: string } | undefined;
+let aboutInfo: AboutInfo | undefined;
+let pendingVisualLocation: { id: string; location: MarkdownLocation } | undefined;
+let markdownNavigationPane: HTMLElement = editor;
 const visualPane = required<HTMLElement>('.visual-markdown');
 const visualToolbar = required<HTMLElement>('.visual-format');
 const visualDocument = required<HTMLElement>('.visual-document');
@@ -804,10 +810,10 @@ function togglePreview() {
     showToast('Preview is available for Markdown documents.', 'error');
     return;
   }
+  const location = currentMarkdownLocation();
   previewEnabled = !previewEnabled;
   localStorage.setItem(PREVIEW_VISIBLE_KEY, String(previewEnabled));
-  viewMode = previewEnabled ? 'split' : 'edit';
-  render();
+  setViewMode(previewEnabled ? 'split' : 'edit', location);
   showToast(previewEnabled ? 'Markdown preview shown.' : 'Markdown preview hidden.');
 }
 
@@ -1041,9 +1047,10 @@ function helpMarkup(section: HelpSection) {
         <section class="help-topic" aria-labelledby="help-topic-title">
           <p class="help-eyebrow">RELEASE NOTES</p>
           <h2 id="help-topic-title">What’s new in ${APP_VERSION}</h2>
-          <p class="help-lede">Edit formatted Markdown from the Preview pane.</p>
+          <p class="help-lede">Keep your place as you move between reading and editing Markdown.</p>
           <div class="release-history">
-            <article class="release-entry current"><div class="release-version">${APP_VERSION}</div><div><h3>Visual Markdown editing</h3><ul><li>Open Preview and choose Edit to use the compact formatting toolbar. Choose Done to return to reading.</li><li>Right-click tables and lists for editing commands. Click a link to edit, open, or remove it.</li><li>Use the magnifying glass to find and replace in the formatted document.</li><li>Source and Split remain available. Switching views preserves the Markdown file.</li></ul></div></article>
+            <article class="release-entry current"><div class="release-version">${APP_VERSION}</div><div><h3>Keep your place in Markdown</h3><ul><li>Switch between Source, Split, Preview, and Visual Edit at the same passage.</li><li>Copy your version from About and find the keyboard shortcuts, updates, and feedback links there.</li></ul></div></article>
+            <article class="release-entry"><div class="release-version">1.0.4</div><div><h3>Visual Markdown editing</h3><ul><li>Open Preview and choose Edit to use the compact formatting toolbar. Choose Done to return to reading.</li><li>Right-click tables and lists for editing commands. Click a link to edit, open, or remove it.</li><li>Use the magnifying glass to find and replace in the formatted document.</li><li>Source and Split remain available. Switching views preserves the Markdown file.</li></ul></div></article>
             <article class="release-entry"><div class="release-version">1.0.3</div><div><h3>A simpler file toolbar</h3><ul><li>Use the New tab icon for Text and Markdown.</li><li>Use the Open folder icon for Open File and Open Recent.</li><li>Save sits beside the two menus. Save As is in the File menu and command palette.</li></ul></div></article>
             <article class="release-entry"><div class="release-version">1.0.2</div><div><h3>Check for app updates</h3><ul><li>Check for Updates from the app menu, Help, About, or the command palette.</li><li>Choose optional daily checks, off by default, with a small notice when an update is available.</li><li>Direct macOS and Windows installations check GitHub; Microsoft Store installations check the Store.</li><li>Downloads open only when requested. Your documents and file paths stay on your device.</li></ul></div></article>
             <article class="release-entry"><div class="release-version">1.0.0</div><div><h3>A complete everyday workspace</h3><ul><li>Reliable, reorderable tabs, an all-tabs list, bulk close commands, and restored workspace state.</li><li>A navigable folder browser with recents, bookmarks, home/Documents shortcuts, and broad text-file opening based on content rather than filename extension.</li><li>Markdown tables, a resizable preview, Markdown-only Focused Reading, clean PDF/HTML export, plus local timeline and recovery.</li><li>PDF and image viewing with local highlight and note annotations.</li><li>Editor fonts, sizes, surfaces, themes, interface scaling, line numbers, and explicit text encoding for opening and saving.</li></ul></div></article>
@@ -1052,13 +1059,26 @@ function helpMarkup(section: HelpSection) {
         </section>`;
     case 'about':
       return `
-        <section class="help-topic" aria-labelledby="help-topic-title">
-          <p class="help-eyebrow">ABOUT</p>
-          <h2 id="help-topic-title">7TXT ${APP_VERSION}</h2>
-          <p class="help-lede">A compact, local-first editor for everyday text and Markdown work, with enough workspace tools to stay out of your way.</p>
-          <dl class="about-details"><div><dt>Developer</dt><dd>Orhan Gökçöl</dd></div><div><dt>Copyright</dt><dd>© 2026 Orhan Gökçöl</dd></div><div><dt>License</dt><dd>MIT</dd></div><div><dt>Built with</dt><dd>Tauri, TypeScript, and PDF.js</dd></div></dl>
-          <p class="help-note">7TXT keeps documents, recents, recovery data, and annotations on this Mac. It does not require an online account.</p>
-          <button type="button" data-action="check-updates">Check for Updates…</button>
+        <section class="help-topic product-about" aria-labelledby="help-topic-title">
+          <div class="product-about-hero" aria-hidden="true"><img src="${brandIconUrl}" alt="" /></div>
+          <div class="product-about-identity">
+            <h2 class="product-about-name" id="help-topic-title">7TXT</h2>
+            <p class="product-about-credit">Text and Markdown editor by Orhan Gökçöl</p>
+            <button type="button" class="product-about-version" data-action="copy-version" title="Copy version and platform">Version ${APP_VERSION} · Copy</button>
+          </div>
+          <div class="product-about-actions">
+            <button type="button" data-action="help-whats-new">What’s New</button>
+            <button type="button" data-action="help-keyboard-shortcuts">Keyboard Shortcuts</button>
+            <button type="button" data-action="check-updates">Check for Updates…</button>
+          </div>
+          <div class="product-about-support">
+            <p>If you find 7TXT useful, consider starring the project.</p>
+            <div class="product-about-actions">
+              <button type="button" data-action="star-github">Star on GitHub</button>
+              <button type="button" data-action="rate-store" hidden></button>
+            </div>
+          </div>
+          <p class="product-about-description">MIT · Built with Tauri, TypeScript, and PDF.js</p>
         </section>`;
     case 'getting-started':
     default:
@@ -1079,6 +1099,18 @@ function renderHelp() {
     button.setAttribute('aria-current', selected ? 'page' : 'false');
   }
   helpContent.innerHTML = helpMarkup(helpSection);
+  const storeButton = helpContent.querySelector<HTMLButtonElement>('[data-action="rate-store"]');
+  if (storeButton) {
+    void readAboutInfo().then(info => {
+      aboutInfo = info;
+      if (info?.reviewLabel) {
+        storeButton.textContent = info.reviewLabel;
+        storeButton.hidden = false;
+        const invitation = storeButton.closest('.product-about-support')?.querySelector('p');
+        if (invitation) invitation.textContent = 'If you find 7TXT useful, a star or review is appreciated.';
+      }
+    }).catch(() => {});
+  }
 }
 
 function openHelp(section: HelpSection = 'getting-started') {
@@ -2256,7 +2288,10 @@ function renderVisualMarkdown() {
     visualLoading.hidden = true;
     visualToolbar.hidden = false;
     renderVisualMarkdown();
-    visualEditor?.focus();
+    if (visualEditor !== instance) return;
+    if (pendingVisualLocation?.id === request.id) instance.showLocation(pendingVisualLocation.location);
+    else instance.focus();
+    pendingVisualLocation = undefined;
   }).catch(() => {
     if (visualRequest === request) fallBackToSource('Visual couldn’t open this Markdown safely. It’s open in Source.');
   });
@@ -2289,7 +2324,7 @@ function renderDerivedViews() {
   renderVisibleOutline();
   if (previewIsVisible()) {
     if (renderedPreview?.id !== documentState.id || renderedPreview.content !== documentState.content) {
-      preview.innerHTML = renderMarkdown(documentState.content);
+      preview.innerHTML = renderMarkdown(documentState.content, true);
       renderedPreview = { id: documentState.id, content: documentState.content };
     }
   } else if (renderedPreview) {
@@ -2721,7 +2756,7 @@ function markdownListMarker(line: string) {
   return { indent, tag: match[2] === undefined ? 'ul' : 'ol', start: Number(match[2] ?? 1), text: match[3] ?? '' };
 }
 
-function renderMarkdownList(lines: string[], start: number, minimumIndent: number) {
+function renderMarkdownList(lines: string[], start: number, minimumIndent: number, sourceMarker: (index: number) => string) {
   const output: string[] = [];
   const stack: { indent: number; tag: string }[] = [];
   const closeList = () => output.push(`</li></${stack.pop()!.tag}>`);
@@ -2741,7 +2776,7 @@ function renderMarkdownList(lines: string[], start: number, minimumIndent: numbe
       output.push(`<${item.tag}${orderedStart}>`);
       stack.push(item);
     }
-    output.push(`<li>${renderListItem(item.text)}`);
+    output.push(`<li${sourceMarker(next)}>${renderListItem(item.text)}`);
   }
   while (stack.length) closeList();
   return { html: output.join(''), index };
@@ -2774,22 +2809,24 @@ function tableAlignment(rule: string) {
   return '';
 }
 
-function renderMarkdownTable(headerLine: string, ruleLine: string, rows: string[]) {
+function renderMarkdownTable(headerLine: string, ruleLine: string, rows: string[], sourceMarker: (row: number) => string) {
   const headers = markdownTableCells(headerLine);
   const rules = markdownTableCells(ruleLine);
   const header = headers.map((cell, index) => `<th${tableAlignment(rules[index] || '') ? ` style="text-align:${tableAlignment(rules[index] || '')}"` : ''}>${renderInline(cell)}</th>`).join('');
-  const body = rows.map((line) => {
+  const body = rows.map((line, row) => {
     const cells = markdownTableCells(line);
-    return `<tr>${headers.map((_, index) => `<td${tableAlignment(rules[index] || '') ? ` style="text-align:${tableAlignment(rules[index] || '')}"` : ''}>${renderInline(cells[index] || '')}</td>`).join('')}</tr>`;
+    return `<tr${sourceMarker(row + 2)}>${headers.map((_, index) => `<td${tableAlignment(rules[index] || '') ? ` style="text-align:${tableAlignment(rules[index] || '')}"` : ''}>${renderInline(cells[index] || '')}</td>`).join('')}</tr>`;
   }).join('');
-  return `<div class="markdown-table-wrap"><table><thead><tr>${header}</tr></thead><tbody>${body}</tbody></table></div>`;
+  return `<div class="markdown-table-wrap"><table><thead><tr${sourceMarker(0)}>${header}</tr></thead><tbody>${body}</tbody></table></div>`;
 }
 
-function renderMarkdown(source: string) {
+function renderMarkdown(source: string, trackLocation = false) {
   const lines = source.split('\n');
+  const sourceMarker = (index: number) => trackLocation ? ` data-source-line="${index + 1}"` : '';
   const output: string[] = [];
   let index = 0;
   while (index < lines.length) {
+    const start = index;
     const line = lines[index];
     if (/^```/.test(line)) {
       const language = line.slice(3).trim();
@@ -2797,13 +2834,13 @@ function renderMarkdown(source: string) {
       index += 1;
       while (index < lines.length && !/^```/.test(lines[index])) { code.push(lines[index]); index += 1; }
       if (index < lines.length) index += 1;
-      output.push(`<pre><code${language ? ` data-language="${escapeHtml(language)}"` : ''}>${escapeHtml(code.join('\n'))}</code></pre>`);
+      output.push(`<pre${sourceMarker(start)}><code${language ? ` data-language="${escapeHtml(language)}"` : ''}>${escapeHtml(code.join('\n'))}</code></pre>`);
       continue;
     }
     if (!line.trim()) { index += 1; continue; }
     const heading = /^(#{1,6})\s+(.+?)\s*#*\s*$/.exec(line);
-    if (heading) { output.push(`<h${heading[1].length}>${renderInline(heading[2])}</h${heading[1].length}>`); index += 1; continue; }
-    if (/^(?:---|\*\*\*|___)\s*$/.test(line)) { output.push('<hr />'); index += 1; continue; }
+    if (heading) { output.push(`<h${heading[1].length}${sourceMarker(start)}>${renderInline(heading[2])}</h${heading[1].length}>`); index += 1; continue; }
+    if (/^(?:---|\*\*\*|___)\s*$/.test(line)) { output.push(`<hr${sourceMarker(start)} />`); index += 1; continue; }
     if (line.includes('|') && index + 1 < lines.length && markdownTableRule(lines[index + 1])) {
       const rows: string[] = [];
       index += 2;
@@ -2811,18 +2848,18 @@ function renderMarkdown(source: string) {
         rows.push(lines[index]);
         index += 1;
       }
-      output.push(renderMarkdownTable(line, lines[index - rows.length - 1], rows));
+      output.push(renderMarkdownTable(line, lines[start + 1], rows, row => sourceMarker(start + row)));
       continue;
     }
     if (/^>\s?/.test(line)) {
       const quote: string[] = [];
       while (index < lines.length && /^>\s?/.test(lines[index])) { quote.push(lines[index].replace(/^>\s?/, '')); index += 1; }
-      output.push(`<blockquote>${renderInline(quote.join(' '))}</blockquote>`);
+      output.push(`<blockquote${sourceMarker(start)}>${renderInline(quote.join(' '))}</blockquote>`);
       continue;
     }
     const list = markdownListMarker(line);
     if (list && list.indent < 4) {
-      const result = renderMarkdownList(lines, index, list.indent);
+      const result = renderMarkdownList(lines, index, list.indent, sourceMarker);
       output.push(result.html);
       index = result.index;
       continue;
@@ -2833,7 +2870,7 @@ function renderMarkdown(source: string) {
       paragraph.push(lines[index]);
       index += 1;
     }
-    output.push(`<p>${renderParagraph(paragraph)}</p>`);
+    output.push(`<p${sourceMarker(start)}>${renderParagraph(paragraph)}</p>`);
   }
   return output.join('') || '<p class="preview-empty">Start writing Markdown to see a clean reading preview.</p>';
 }
@@ -2905,18 +2942,36 @@ function syncLineNumbers(surface: HTMLTextAreaElement) {
   (surface === secondaryEditor ? secondaryLineNumbers : lineNumbers).scrollTop = surface.scrollTop;
 }
 
+function previewLocationBlocks() {
+  return Array.from(preview.querySelectorAll<HTMLElement>('[data-source-line]'), element => ({
+    element, line: Number(element.dataset.sourceLine),
+  }));
+}
+
+function currentMarkdownLocation(): MarkdownLocation | undefined {
+  if (!documentState.isMarkdown || workspaceEmpty) return undefined;
+  if (viewMode === 'visual') {
+    if (visualRequest?.id === documentState.id && visualEditor) return visualEditor.location();
+    return pendingVisualLocation?.id === documentState.id ? pendingVisualLocation.location : undefined;
+  }
+  if (viewMode === 'preview' || (viewMode === 'split' && markdownNavigationPane === preview && preview.clientHeight)) {
+    return blockLocation(preview, previewLocationBlocks());
+  }
+  const source = editorSplit && markdownNavigationPane === secondaryEditor ? secondaryEditor : editor;
+  return sourceLocation(source, currentTextIndex());
+}
+
 function goToLine(line: number) {
   if (isMediaDocument(documentState)) return;
   const { start, end } = currentTextIndex().rangeForLine(line);
-  setViewMode('edit');
+  setViewMode('edit', { line, top: 32 });
   editor.focus();
   editor.setSelectionRange(start, end);
   secondaryEditor.setSelectionRange(start, end);
-  editor.scrollTop = Math.max(0, (line - 3) * 23);
   updateCursor();
 }
 
-function setViewMode(next: ViewMode) {
+function setViewMode(next: ViewMode, location = currentMarkdownLocation()) {
   if (isMediaDocument(documentState)) return;
   if (next === 'visual' && (!documentState.isMarkdown || workspaceEmpty)) return;
   if (documentState.isMarkdown && next !== 'edit' && !previewEnabled) {
@@ -2929,9 +2984,21 @@ function setViewMode(next: ViewMode) {
   }
   if (next !== 'preview') readingMode = false;
   viewMode = documentState.isMarkdown ? next : 'edit';
+  pendingVisualLocation = viewMode === 'visual' && previous !== 'visual' && location
+    ? { id: documentState.id, location } : undefined;
   render();
   if (previous === 'visual' && next === 'preview') previewEditButton.focus({ preventScroll: true });
-  else if (previous === 'visual' && (next === 'edit' || next === 'split')) focusActiveEditor();
+  else if (previous === 'visual' && (next === 'edit' || next === 'split')) editor.focus({ preventScroll: true });
+  if (!location || viewMode === 'visual') return;
+  if (viewMode !== 'preview') {
+    for (const surface of editorSplit ? [editor, secondaryEditor] : [editor]) {
+      showSourceLocation(surface, currentTextIndex(), location);
+      syncLineNumbers(surface);
+    }
+    updateCursor();
+  }
+  if (previewIsVisible()) scrollToBlock(preview, blockAtLine(previewLocationBlocks(), location.line), location);
+  if (viewMode === 'edit') markdownNavigationPane = editor;
 }
 
 async function openFile() {
@@ -3559,13 +3626,13 @@ function toggleReadingMode() {
     showToast('Focused reading mode is available for Markdown documents.', 'info');
     return;
   }
+  const location = currentMarkdownLocation();
   readingMode = !readingMode;
   if (readingMode) {
     previewEnabled = true;
     localStorage.setItem(PREVIEW_VISIBLE_KEY, 'true');
-    viewMode = 'preview';
   }
-  render();
+  setViewMode('preview', location);
   showToast(readingMode ? 'Focused reading mode on. Press Escape to leave.' : 'Focused reading mode off.');
 }
 
@@ -4006,6 +4073,15 @@ function handleAction(action?: string) {
     case 'help-keyboard-shortcuts': openHelp('shortcuts'); break;
     case 'help-whats-new': openHelp('whats-new'); break;
     case 'help-about': openHelp('about'); break;
+    case 'copy-version':
+      void navigator.clipboard.writeText(aboutVersion('7TXT', APP_VERSION, aboutInfo))
+        .then(() => showToast('Version copied.', 'success'), () => showToast('Could not copy the version.', 'error'));
+      break;
+    case 'star-github':
+    case 'rate-store':
+      void openAboutFeedback(action === 'star-github' ? 'github' : 'review')
+        .catch(error => showToast(errorMessage(error), 'error'));
+      break;
     case 'close-help': closeHelp(); break;
     case 'quick-switch': openQuickSwitcher(); break;
     case 'toggle-open-tabs': toggleOpenTabsMenu(); break;
@@ -4188,7 +4264,10 @@ function handleEditorTab(event: KeyboardEvent, surface: HTMLTextAreaElement) {
 }
 
 for (const surface of [editor, secondaryEditor]) {
-  surface.addEventListener('focus', () => { aiSelectionPane = surface === secondaryEditor ? 'secondary' : 'primary'; });
+  surface.addEventListener('focus', () => {
+    aiSelectionPane = surface === secondaryEditor ? 'secondary' : 'primary';
+    markdownNavigationPane = surface;
+  });
   surface.addEventListener('beforeinput', () => {
     inputHints.set(surface, { id: documentState.id, content: documentState.content, offset: surface.selectionStart });
   });
@@ -4203,6 +4282,11 @@ for (const surface of [editor, secondaryEditor]) {
   surface.addEventListener('keyup', updateCursor);
   surface.addEventListener('click', updateCursor);
   surface.addEventListener('select', updateCursor);
+}
+for (const pane of [editor, secondaryEditor, preview]) {
+  for (const event of ['wheel', 'pointerdown', 'keydown']) {
+    pane.addEventListener(event, () => { markdownNavigationPane = pane; }, { passive: true });
+  }
 }
 encodingSelect.addEventListener('change', () => {
   setCurrentDocument({ ...documentState, encoding: encodingSelect.value });

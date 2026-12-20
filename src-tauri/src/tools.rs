@@ -889,12 +889,26 @@ fn resolve_latex_engine(
     }
 }
 
+struct LatexCompileError {
+    message: String,
+    source_path: Option<PathBuf>,
+}
+
+impl From<String> for LatexCompileError {
+    fn from(message: String) -> Self {
+        Self {
+            message,
+            source_path: None,
+        }
+    }
+}
+
 fn compile_latex_to_temp(
     source: &str,
     suggested_name: &str,
     mode: &str,
     requested_engine: Option<&str>,
-) -> Result<TexArtifact, String> {
+) -> Result<TexArtifact, LatexCompileError> {
     let (compiler, engine) = resolve_latex_engine(mode, requested_engine)?;
     let directory = make_temp_directory("latex")?;
     let base_name = compiler_base_name(suggested_name, "document");
@@ -904,7 +918,8 @@ fn compile_latex_to_temp(
         remove_temp_directory(&directory);
         return Err(format!(
             "Could not write the temporary LaTeX source: {error}"
-        ));
+        )
+        .into());
     }
     let arguments = vec![
         "-interaction=nonstopmode".to_owned(),
@@ -917,13 +932,17 @@ fn compile_latex_to_temp(
     if let Err(error) = run_tex_compiler(compiler, &arguments, &directory) {
         let message = compiler_error_message(&directory, &base_name, &error, compiler);
         remove_temp_directory(&directory);
-        return Err(message);
+        return Err(LatexCompileError {
+            message,
+            source_path: Some(tex_path),
+        });
     }
     if let Err(error) = fs::metadata(&output_path) {
         remove_temp_directory(&directory);
         return Err(format!(
             "{compiler} finished without producing the expected {mode} file: {error}"
-        ));
+        )
+        .into());
     }
     Ok(TexArtifact {
         directory,
@@ -1352,7 +1371,8 @@ fn export_payload_sync(payload: Value) -> Value {
                         &format!("{suggested_name}.tex"),
                         if format == "dvi" { "dvi" } else { "pdf" },
                         requested_engine,
-                    )?
+                    )
+                    .map_err(|error| error.message)?
                 } else {
                     compile_tikz_to_temp(
                         source,
@@ -2289,6 +2309,7 @@ fn run_python_sync(source: String, suggested_name: String, options: Option<Value
                 "stderr": output.stderr,
                 "exitCode": 0,
                 "command": display_command,
+                "sourcePath": source_path,
             })),
             Err(error) => {
                 let message = if error.not_found {
@@ -2310,6 +2331,7 @@ fn run_python_sync(source: String, suggested_name: String, options: Option<Value
                     "output": error.stdout,
                     "stderr": error.stderr,
                     "command": display_command,
+                    "sourcePath": source_path,
                 });
                 if let Some(exit_code) = error.exit_code {
                     response["exitCode"] = json!(exit_code);
@@ -2833,7 +2855,11 @@ pub async fn render_latex(
         }
         let artifact = match compile_latex_to_temp(&source, &name, &mode, engine.as_deref()) {
             Ok(artifact) => artifact,
-            Err(error) => return Ok(json!({ "ok": false, "error": error })),
+            Err(error) => return Ok(json!({
+                "ok": false,
+                "error": error.message,
+                "sourcePath": error.source_path,
+            })),
         };
         if mode == "pdf" {
             return match fs::read(&artifact.output_path) {

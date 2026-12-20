@@ -1026,6 +1026,8 @@ pub fn run() {
             updates::updates_info,
             updates::updates_check,
             updates::updates_open,
+            updates::app_support_info,
+            updates::app_support_open,
             codex_ai::codex_ai_status,
             codex_ai::codex_ai_login,
             codex_ai::codex_ai_ask,

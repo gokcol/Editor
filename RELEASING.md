@@ -63,6 +63,10 @@ Microsoft's update service and are never offered GitHub installers. Development
 or sideloaded packages link to their Store product without claiming a successful
 Store check. The checker only discovers updates; it does not install them.
 
+For Mac App Store builds, set `SEVENTXT_MAC_APP_STORE_ID` or
+`YEDIT_MAC_APP_STORE_ID` to the corresponding numeric Apple ID from App Store
+Connect before building. About uses that ID for the app’s review button.
+
 On macOS, `npm run package:mac` and `npm --prefix 7txt run package:mac` use the
 configured Developer ID identity. The GitHub **Release builds** workflow overrides
 that identity with `-` and builds a universal binary using both Apple targets.

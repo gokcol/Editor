@@ -4,6 +4,8 @@ import Editor, { loader, type Monaco, type OnMount } from '@monaco-editor/react'
 import type * as MonacoEditor from 'monaco-editor';
 import mermaid from 'mermaid';
 import packageMetadata from '../package.json';
+import '../shared/about.css';
+import { aboutVersion, openAboutFeedback, readAboutInfo, type AboutInfo } from '../shared/about';
 import { samples } from './engine/samples';
 import { CODE_SOURCE_TYPES, SOURCE_TYPES, SOURCE_TYPES_VERSION, SOURCE_FILENAME_PATTERN, normalizedEnabledSourceTypes, sourceTypeForName } from './engine/sourceTypes';
 import { EXTRA_SOURCE_META, EXTRA_SOURCE_TYPES, isExtraSourceType } from './engine/extraSources';
@@ -15,6 +17,8 @@ import { readSnapshots, rememberSnapshot, type LocalSnapshot } from './engine/lo
 import { formatJson, inferJsonSchema, inspectJson, minifyJson } from './engine/jsonTools';
 import { compactPath, documentOutline, findInSource, fuzzyScore, sourceFromAssistantReply, sourceReviewDiff, textStatistics, upsertMarkdownTableOfContents } from './engine/workbench';
 import PreviewViewport, { type PreviewBackground } from './components/PreviewViewport';
+import BuildIssues from './components/BuildIssues';
+import { buildPathKey, parseBuildDiagnostics, projectDiagnosticPath } from './engine/buildDiagnostics';
 import type { DesktopApi } from './desktop/contract';
 import { createRecoveryQueue, flushStableRecovery } from '../shared/recoveryQueue';
 import { confirmTabClose, isCloseProtected } from '../shared/tabClose';
@@ -23,13 +27,14 @@ import { splitFileName } from '../shared/fileName';
 import { createRecentMenuSync, recentMenuEntryId, recentMenuItems } from '../shared/recentMenu';
 import { isAskAiOpen, showAskAi } from '../shared/askAi';
 import { createUpdateController, isUpdatesOpen } from '../shared/updates';
-import type { AppSettings, CharacterEncoding, DecodedSourceFile, DocumentModel, ExportFormat, FileNode, OpenedSourceFile, PreviewState, Project, ProjectTask, ProjectTaskResult, PythonRunResult, RecentEntry, ReferenceEntry, SourceType, TexPdfEngine } from './types';
+import type { AppSettings, BuildIssue, CharacterEncoding, DecodedSourceFile, DocumentModel, ExportFormat, FileNode, OpenedSourceFile, PreviewState, Project, ProjectTask, ProjectTaskResult, PythonRunResult, RecentEntry, ReferenceEntry, SourceType, TexPdfEngine } from './types';
 
 // Resolve Monaco against the real renderer document. A relative `./vs` turns
 // into `file:///vs` inside a packaged desktop worker, which makes Monaco fall
 // back to the UI thread and can freeze a busy editor.
 const monacoVsUrl = new URL('./vs/', window.location.href).toString().replace(/\/$/, '');
 loader.config({ paths: { vs: monacoVsUrl } });
+const appIcon = new URL('../src-tauri/icons/128x128.png', import.meta.url).href;
 
 const SOURCE_META: Record<SourceType, { label: string; short: string; color: string; language: string; extension: string }> = {
   ...EXTRA_SOURCE_META,
@@ -111,8 +116,19 @@ const ABOUT_DEPENDENCIES = [
 type HelpTopic = 'getting-started' | 'shortcuts';
 const RELEASE_HISTORY = [
   {
-    version: '1.0.2',
+    version: APP_VERSION,
     label: 'Current release',
+    title: 'Jump to LaTeX and Python errors',
+    description: 'Click an issue in the Task Console, LaTeX preview, or Python output to jump to its source location.',
+    highlights: [
+      'Open included project files directly when a build reports an issue in them.',
+      'Keep the full build log alongside the reported issues.',
+      'Copy your version from About and find the keyboard shortcuts, updates, and feedback links there.',
+    ],
+  },
+  {
+    version: '1.0.2',
+    label: 'Previous release',
     title: 'Check for app updates',
     description: 'An optional update checker for macOS and Windows, available from the app menu, Help, About, and the command palette.',
     highlights: [
@@ -335,6 +351,43 @@ function flattenFiles(nodes: FileNode[]): FileNode[] {
   return nodes.flatMap((node) => node.kind === 'directory' ? flattenFiles(node.children ?? []) : [node]);
 }
 
+function buildIssues(log: string, language: 'latex' | 'python' | 'both', options: {
+  document?: DocumentModel;
+  sourcePath?: string | null;
+  project?: Project | null;
+  folder?: string;
+}): BuildIssue[] {
+  const { document, project, sourcePath, folder } = options;
+  const diagnostics = parseBuildDiagnostics(log, language);
+  if (!diagnostics.length) return [];
+  const pathContext = project?.root ?? sourcePath ?? '';
+  const windows = /^(?:[a-z]:|[\\/]{2})/i.test(pathContext);
+  const generatedPath = sourcePath ? buildPathKey(sourcePath, windows) : undefined;
+  const generatedName = generatedPath?.split('/').at(-1);
+  const generatedFolder = generatedPath?.slice(0, generatedPath.lastIndexOf('/'));
+  const files = new Map(project ? flattenFiles(project.tree).filter(file => file.supported)
+    .map(file => [buildPathKey(file.relativePath, windows), file]) : []);
+  const issues: BuildIssue[] = [];
+  for (const diagnostic of diagnostics) {
+    const { path, ...details } = diagnostic;
+    const relativePath = path && project ? projectDiagnosticPath(path, project.root, folder) : undefined;
+    const namedSource = path && generatedPath && (
+      buildPathKey(path, windows) === generatedPath
+      || (language === 'latex' && generatedFolder && projectDiagnosticPath(path, generatedFolder) === generatedName)
+    );
+    const projectSource = relativePath && document?.relativePath && document.projectRoot === project?.root
+      && relativePath === buildPathKey(document.relativePath, windows);
+    if (document && (namedSource || projectSource || !path)) {
+      issues.push({ ...details, location: document.relativePath ?? document.name, documentId: document.id });
+    } else {
+      const file = relativePath ? files.get(relativePath) : undefined;
+      if (file) issues.push({ ...details, location: file.relativePath, file, projectRoot: project!.root });
+    }
+    if (issues.length >= 100) break;
+  }
+  return issues;
+}
+
 function folderPaths(nodes: FileNode[]): Set<string> {
   const paths = new Set<string>();
   const visit = (items: FileNode[]) => {
@@ -472,6 +525,7 @@ type PythonTaskState = {
   command?: string;
   exitCode?: number;
   timedOut?: boolean;
+  issues?: BuildIssue[];
 };
 type CursorLocation = {
   line: number;
@@ -916,6 +970,7 @@ function App({ desktop, initialRecovery, recoveryLoadError }: { desktop: Desktop
   const [quickOpenQuery, setQuickOpenQuery] = useState('');
   const [templateGalleryOpen, setTemplateGalleryOpen] = useState(false);
   const [aboutOpen, setAboutOpen] = useState(false);
+  const [aboutInfo, setAboutInfo] = useState<AboutInfo>();
   const [helpTopic, setHelpTopic] = useState<HelpTopic | null>(null);
   const [whatsNewOpen, setWhatsNewOpen] = useState(false);
   const updateChecker = useRef<ReturnType<typeof createUpdateController> | null>(null);
@@ -938,7 +993,8 @@ function App({ desktop, initialRecovery, recoveryLoadError }: { desktop: Desktop
   const [isGitMutating, setIsGitMutating] = useState(false);
   const [gitCommitMessage, setGitCommitMessage] = useState('');
   const [taskConsoleOpen, setTaskConsoleOpen] = useState(false);
-  const [taskOutput, setTaskOutput] = useState('No local task has run in this session.');
+  const [taskResult, setTaskResult] = useState<{ text: string; issues?: BuildIssue[] }>({ text: 'No local task has run in this session.' });
+  const setTaskOutput = useCallback((text: string, issues?: BuildIssue[]) => setTaskResult({ text, issues }), []);
   const [isTaskRunning, setIsTaskRunning] = useState(false);
   const [pythonTask, setPythonTask] = useState<PythonTaskState>(EMPTY_PYTHON_TASK);
   const [pythonInspectorView, setPythonInspectorView] = useState<'output' | 'source'>(initialWorkbenchSession.pythonInspectorView ?? 'output');
@@ -1024,6 +1080,7 @@ function App({ desktop, initialRecovery, recoveryLoadError }: { desktop: Desktop
     setHelpTopic(null);
     setWhatsNewOpen(false);
     setAboutOpen(true);
+    void readAboutInfo().then(setAboutInfo).catch(() => {});
   }, []);
 
   const openHelp = useCallback((topic: HelpTopic) => {
@@ -1059,14 +1116,15 @@ function App({ desktop, initialRecovery, recoveryLoadError }: { desktop: Desktop
   // an early Finder/open event must also supersede deferred restoration.
   const initialWorkspaceRestoreEpochRef = useRef(documentInteractionEpochRef.current);
   // Only one fresh-tab read may adopt a given project binding at a time.
-  const projectFileReadReservationsRef = useRef(new Set<string>());
+  const projectFileReadReservationsRef = useRef(new Map<string, { line: number; column?: number } | undefined>());
   const saveTargetGenerationsRef = useRef(new Map<string, number>());
   const documentWriteQueuesRef = useRef(new Map<string, Promise<void>>());
   // Autosave must not advance a target generation while an explicit Save or
   // Save As sheet is still pending for the same document.
   const manualSaveInFlightRef = useRef(new Set<string>());
   const localWritePathsRef = useRef(new Map<string, number>());
-  const pendingRevealLineRef = useRef<number | null>(null);
+  const pendingRevealLineRef = useRef<{ id?: string; line: number; column: number } | null>(null);
+  const mountedEditorDocumentRef = useRef<string | undefined>(undefined);
   const externalOpenQueueRef = useRef(Promise.resolve());
   const tabsRef = useRef<HTMLDivElement | null>(null);
   const openTabsPopoverRef = useRef<HTMLDivElement | null>(null);
@@ -1877,15 +1935,24 @@ function App({ desktop, initialRecovery, recoveryLoadError }: { desktop: Desktop
   const revealEditorLine = useCallback((line: number, column = 1) => {
     const editor = editorRef.current;
     if (!editor) {
-      pendingRevealLineRef.current = line;
+      pendingRevealLineRef.current = { line, column };
       return;
     }
     const safeLine = Math.max(1, Math.min(line, editor.getModel()?.getLineCount() ?? line));
     editor.revealLineInCenter(safeLine);
-    editor.setPosition({ lineNumber: safeLine, column: Math.max(1, column) });
+    const position = { lineNumber: safeLine, column: Math.max(1, column) };
+    editor.setPosition(editor.getModel()?.validatePosition(position) ?? position);
     editor.focus();
     pendingRevealLineRef.current = null;
   }, []);
+
+  const activateDocumentAtLine = useCallback((id: string, line?: number, column = 1) => {
+    if (line) {
+      if (mountedEditorDocumentRef.current === id) revealEditorLine(line, column);
+      else pendingRevealLineRef.current = { id, line, column };
+    }
+    setActiveId(id);
+  }, [revealEditorLine]);
 
   const renderDocument = useCallback(async (
     document: DocumentModel,
@@ -1925,7 +1992,8 @@ function App({ desktop, initialRecovery, recoveryLoadError }: { desktop: Desktop
         );
         if (token !== renderTokenRef.current) return;
         if (!result.ok) {
-          setPreview({ status: 'error', revision: document.revision, message: result.error });
+          const issues = buildIssues(result.error, 'latex', { document, sourcePath: result.sourcePath });
+          setPreview({ status: 'error', revision: document.revision, message: result.error, issues });
           return;
         }
         if (result.format === 'pdf') {
@@ -2914,7 +2982,7 @@ encoding: reload.source.encoding,
     };
   }, [commitDocuments, flagConflict, invalidateSaveTarget, matchesSaveTarget, project?.root, recoverMissingSaveTarget, showToast, syncProjectTree, targetFor]);
 
-  const openFile = useCallback(async (node: FileNode, revealLine?: number) => {
+  const openFile = useCallback(async (node: FileNode, revealLine?: number, revealColumn?: number) => {
     if (!project || node.kind !== 'file' || !node.supported) return;
     const projectRoot = project.root;
     if (projectRootRef.current !== projectRoot) return;
@@ -2928,19 +2996,23 @@ encoding: reload.source.encoding,
     beginDocumentInteraction();
     const existing = documentsRef.current.find((document) => document.relativePath === node.relativePath && document.projectRoot === projectRoot);
     if (existing) {
-      if (revealLine) pendingRevealLineRef.current = revealLine;
-      setActiveId(existing.id);
+      activateDocumentAtLine(existing.id, revealLine, revealColumn);
       return;
     }
-    if (projectFileReadReservationsRef.current.has(reservationKey)) return;
-    projectFileReadReservationsRef.current.add(reservationKey);
+    const reveal = revealLine ? { line: revealLine, column: revealColumn } : undefined;
+    const reservations = projectFileReadReservationsRef.current;
+    if (reservations.has(reservationKey)) {
+      if (reveal) reservations.set(reservationKey, reveal);
+      return;
+    }
+    reservations.set(reservationKey, reveal);
     try {
       const source = await desktop.project.readFile(projectRoot, node.relativePath, openingEncoding, 'adopt');
       if (projectRootRef.current !== projectRoot) return;
+      const latestReveal = reservations.get(reservationKey);
       const existingAfterRead = documentsRef.current.find((document) => document.relativePath === node.relativePath && document.projectRoot === projectRoot);
       if (existingAfterRead) {
-        if (revealLine) pendingRevealLineRef.current = revealLine;
-        setActiveId(existingAfterRead.id);
+        activateDocumentAtLine(existingAfterRead.id, latestReveal?.line, latestReveal?.column);
         return;
       }
       const document: DocumentModel = {
@@ -2966,17 +3038,29 @@ encoding: reload.source.encoding,
         added = true;
         return [...current, document];
       });
-      if (revealLine) pendingRevealLineRef.current = revealLine;
-      setActiveId(activated.id);
+      activateDocumentAtLine(activated.id, latestReveal?.line, latestReveal?.column);
       if (added) setPreview(EMPTY_PREVIEW);
     } catch (error) {
       if (projectRootRef.current === projectRoot) {
         showToast(error instanceof Error ? error.message : 'Could not read that file.', 'error');
       }
     } finally {
-      projectFileReadReservationsRef.current.delete(reservationKey);
+      reservations.delete(reservationKey);
     }
-  }, [beginDocumentInteraction, commitDocuments, openingEncoding, project, showToast]);
+  }, [activateDocumentAtLine, beginDocumentInteraction, commitDocuments, openingEncoding, project, showToast]);
+
+  const jumpToBuildIssue = useCallback((issue: BuildIssue) => {
+    const document = documentsRef.current.find(candidate => candidate.id === issue.documentId);
+    if (document) {
+      activateDocumentAtLine(document.id, issue.line, issue.column);
+    } else if (issue.file && issue.projectRoot === projectRootRef.current) {
+      void openFile(issue.file, issue.line, issue.column);
+    } else {
+      showToast('Run the build again to locate this issue.', 'info');
+      return;
+    }
+    setTaskConsoleOpen(false);
+  }, [activateDocumentAtLine, openFile, showToast]);
 
   const createProjectTaskConfig = useCallback(async () => {
     if (!project) {
@@ -4136,12 +4220,15 @@ encoding: reload.source.encoding,
         status: result.ok ? 'success' : 'error',
         stdout: result.output ?? '',
         stderr: stderrParts.join('\n'),
+        issues: result.ok ? undefined : buildIssues(result.stderr ?? result.error ?? '', 'python', {
+          document: activeDocument, sourcePath: result.sourcePath, project,
+        }),
         command: result.command,
         exitCode: result.exitCode,
         timedOut: result.timedOut,
       };
       setPythonTask(completeTask);
-      setTaskOutput(pythonTaskConsoleText(completeTask));
+      setTaskOutput(pythonTaskConsoleText(completeTask), completeTask.issues);
       if (result.ok) {
         showToast(mode === 'test' ? 'Python tests passed.' : 'Python run finished.', 'success');
       } else {
@@ -4163,7 +4250,7 @@ encoding: reload.source.encoding,
     } finally {
       setIsTaskRunning(false);
     }
-  }, [activeDocument, isTaskRunning, project?.root, settings.safeMode, showToast, updatePanel]);
+  }, [activeDocument, isTaskRunning, project, setTaskOutput, settings.safeMode, showToast, updatePanel]);
 
   const runProjectTask = useCallback(async (task: ProjectTask) => {
     if (!project) {
@@ -4221,7 +4308,8 @@ encoding: reload.source.encoding,
       setTaskOutput(`Running ${task.label}…`);
       const result = await desktop.project.runTask(projectRoot, task.id);
       if (!isCurrentRun()) return;
-      setTaskOutput(projectTaskConsoleText(result));
+      const issues = buildIssues([result.output, result.error].filter(Boolean).join('\n'), 'both', { project });
+      setTaskOutput(projectTaskConsoleText(result), issues);
       if (!result.ok) {
         showToast(`${task.label} failed — see the Task Console.`, 'error');
         return;
@@ -4334,7 +4422,9 @@ encoding: reload.source.encoding,
       const result = await desktop.project.runBuild(projectRoot, relativePath, profileId);
       if (!isCurrentRun()) return;
       if (!result.ok) {
-        setTaskOutput(result.error || 'The build did not finish.');
+        const message = result.error || 'The build did not finish.';
+        const issues = isLatex ? buildIssues(message, 'latex', { document, project, folder: parentFolderPath(relativePath) }) : undefined;
+        setTaskOutput(message, issues);
         showToast('Build failed — see the Task Console.', 'error');
         return;
       }
@@ -4672,6 +4762,7 @@ encoding: reload.source.encoding,
 
   const handleEditorMount: OnMount = useCallback((editor) => {
     editorRef.current = editor;
+    mountedEditorDocumentRef.current = activeId;
     const updateCursorLocation = () => {
       const position = editor.getPosition();
       if (!position) return;
@@ -4689,9 +4780,12 @@ encoding: reload.source.encoding,
     editor.onDidChangeCursorPosition(updateCursorLocation);
     editor.onDidChangeCursorSelection(updateSelection);
     window.setTimeout(() => {
-      if (pendingRevealLineRef.current) revealEditorLine(pendingRevealLineRef.current);
+      const pending = pendingRevealLineRef.current;
+      if (editorRef.current === editor && pending && (!pending.id || pending.id === activeId)) {
+        revealEditorLine(pending.line, pending.column);
+      }
     }, 0);
-  }, [revealEditorLine]);
+  }, [activeId, revealEditorLine]);
 
   const visibleReferences = useMemo(() => {
     const query = referenceQuery.trim().toLowerCase();
@@ -4845,27 +4939,37 @@ encoding: reload.source.encoding,
   const aboutDialog = aboutOpen && (
     <div className="modal-backdrop about-backdrop" onMouseDown={() => setAboutOpen(false)}>
       <section className="workbench-modal about-modal" role="dialog" aria-modal="true" aria-labelledby="about-title" aria-describedby="about-description" onMouseDown={(event) => event.stopPropagation()}>
-        <div className="modal-title">
-          <div><p className="eyebrow">About this editor</p><h2 id="about-title">Yedit</h2></div>
-          <button type="button" className="icon-button" autoFocus onClick={() => setAboutOpen(false)} title="Close About Yedit" aria-label="Close About Yedit">×</button>
-        </div>
         <div className="about-content">
-          <div className="about-identity">
-            <div className="about-mark" aria-hidden="true"><span></span><span></span><span></span></div>
-            <div><strong>Yedit <code>v{APP_VERSION}</code></strong><small>Developed by Orhan Gökçöl</small></div>
-          </div>
-          <p id="about-description" className="about-lede">A local-first code editor for diagrams, technical documents, fonts, and everyday source files. Write ordinary text, keep it in your folders, and generate output without turning the editor into a canvas.</p>
-          <div className="about-principles" aria-label="Yedit principles">
-            <div><strong>Source stays yours</strong><small>Projects, autosaves, previews, and build profiles stay on this Mac.</small></div>
-            <div><strong>Preview is a companion</strong><small>Edit code first; render only when a visual check helps.</small></div>
-            <div><strong>Optional AI, explicit context</strong><small>Ask AI uses Codex with ChatGPT sign-in only when you press Send. Manual Prompt Studio remains available without connecting.</small></div>
-          </div>
-          <section className="about-section" aria-labelledby="about-sources-title">
-            <div className="about-section-head"><h3 id="about-sources-title">Supported source files</h3><small>Recognized in tabs and opened folders</small></div>
+          <section className="product-about yedit-product-about">
+            <div className="product-about-hero">
+              <img src={appIcon} alt="" />
+              <button type="button" className="icon-button product-about-close" autoFocus onClick={() => setAboutOpen(false)} aria-label="Close About Yedit">×</button>
+            </div>
+            <div className="product-about-identity">
+              <h2 className="product-about-name" id="about-title">Yedit</h2>
+              <p className="product-about-credit">Source editor by Orhan Gökçöl</p>
+              <p className="product-about-description" id="about-description">Edit code, diagrams, and technical documents in local files.</p>
+              <button type="button" className="product-about-version" title="Copy version and platform" onClick={() => void copyText(aboutVersion('Yedit', APP_VERSION, aboutInfo), 'Version copied.')}>Version {APP_VERSION} · Copy</button>
+            </div>
+            <div className="product-about-actions">
+              <button type="button" onClick={openWhatsNew}>What’s New</button>
+              <button type="button" onClick={() => openHelp('shortcuts')}>Keyboard Shortcuts</button>
+              <button type="button" onClick={openUpdates}>Check for Updates…</button>
+            </div>
+            <div className="product-about-support">
+              <p>{aboutInfo?.reviewLabel ? 'If you find Yedit useful, a star or review is appreciated.' : 'If you find Yedit useful, consider starring the project.'}</p>
+              <div className="product-about-actions">
+                <button type="button" onClick={() => void openAboutFeedback('github').catch(error => showToast(errorMessage(error), 'error'))}>Star on GitHub</button>
+                {aboutInfo?.reviewLabel && <button type="button" onClick={() => void openAboutFeedback('review').catch(error => showToast(errorMessage(error), 'error'))}>{aboutInfo.reviewLabel}</button>}
+              </div>
+            </div>
+          </section>
+          <details className="about-attributions">
+            <summary>Supported source files</summary>
             <div className="about-source-grid">
               {(Object.keys(SOURCE_META) as SourceType[]).map((type) => <span key={type} className="about-source-chip"><i className={SOURCE_META[type].color} aria-hidden="true">{SOURCE_META[type].short}</i><strong>{SOURCE_META[type].label}</strong><code>.{SOURCE_META[type].extension}</code></span>)}
             </div>
-          </section>
+          </details>
           <details className="about-attributions">
             <summary><span>Open-source acknowledgements</span><small>{ABOUT_DEPENDENCIES.length} major components</small></summary>
             <p>Major components and their declared licenses for this build. The bundled notices document records the complete attributions.</p>
@@ -4874,7 +4978,7 @@ encoding: reload.source.encoding,
             </dl>
           </details>
         </div>
-        <footer className="about-footer"><span>© {COPYRIGHT_YEAR} Orhan Gökçöl</span><div className="about-footer-actions"><button type="button" className="outline-button" onClick={openWhatsNew}>What’s New</button><button type="button" className="outline-button" onClick={openUpdates}>Check for Updates…</button><button type="button" className="accent-button" onClick={() => setAboutOpen(false)}>Done</button></div></footer>
+        <footer className="about-footer"><span>© {COPYRIGHT_YEAR} Orhan Gökçöl</span></footer>
       </section>
     </div>
   );
@@ -4929,7 +5033,7 @@ encoding: reload.source.encoding,
           <button type="button" className="icon-button" autoFocus onClick={() => setWhatsNewOpen(false)} title="Close What’s New" aria-label="Close What’s New">×</button>
         </div>
         <div className="release-content">
-          <div className="release-hero"><span>Yedit <strong>{APP_VERSION}</strong></span><p id="release-description">Version 1.0.2 adds an optional update checker for macOS and Windows.</p></div>
+          <div className="release-hero"><span>Yedit <strong>{APP_VERSION}</strong></span><p id="release-description">Jump from LaTeX and Python diagnostics to the source.</p></div>
           <ol className="release-history" aria-label="Yedit version history">
             {RELEASE_HISTORY.map((release, index) => <li key={release.version} className={index === 0 ? 'current' : ''}>
               <div className="release-heading"><div><strong>v{release.version}</strong><span>{release.label}</span></div><h3>{release.title}</h3></div>
@@ -5438,6 +5542,7 @@ encoding: reload.source.encoding,
                   {activePythonTask.status === 'idle' && <div className="python-output-empty"><div className="python-output-mark">PY</div><strong>Run the current buffer</strong><p>Run and Test use the source in the editor now—saving is optional. Open a project when the code needs local imports.</p></div>}
                   {activePythonTask.status === 'running' && <div className="python-output-running"><span></span>{activePythonTask.mode === 'test' ? 'Testing the current editor buffer…' : 'Running the current editor buffer…'}</div>}
                   {activePythonOutputIsStale && activePythonTask.status !== 'running' && <div className="python-output-stale">The source has changed since this {activePythonTask.mode === 'test' ? 'test' : 'run'}. Run again to refresh the output.</div>}
+                  <BuildIssues issues={activePythonTask.issues} onSelect={jumpToBuildIssue} />
                   {activePythonTask.stdout && <section className="python-output-stream stdout"><header><span>stdout</span><small>{activePythonTask.name || activeDocument.name}</small></header><pre>{activePythonTask.stdout}</pre></section>}
                   {activePythonTask.stderr && <section className="python-output-stream stderr"><header><span>{activePythonTask.status === 'unavailable' ? 'Runner' : 'stderr'}</span><small>{activePythonTask.timedOut ? 'Timed out' : typeof activePythonTask.exitCode === 'number' ? `Exit ${activePythonTask.exitCode}` : activePythonTask.name || activeDocument.name}</small></header><pre>{activePythonTask.stderr}</pre></section>}
                   {activePythonTask.status === 'success' && !activePythonTask.stdout && !activePythonTask.stderr && <div className="python-output-empty compact"><strong>{activePythonTask.mode === 'test' ? 'Tests completed successfully.' : 'The program finished without output.'}</strong><p>{typeof activePythonTask.exitCode === 'number' ? `Exit code ${activePythonTask.exitCode}.` : 'No stdout or stderr was produced.'}</p></div>}
@@ -5460,7 +5565,8 @@ encoding: reload.source.encoding,
                 onExport={() => setExportOpen(true)}
                 onPrompt={() => setPromptOpen(true)}
                 onOpenViewer={openOutputViewer}
-                onJumpToError={(message) => {
+                onSelectIssue={jumpToBuildIssue}
+                onJumpToError={activeDocument.sourceType === 'latex' ? undefined : (message) => {
                   const line = lineFromRenderMessage(message);
                   if (line) revealEditorLine(line);
                   else showToast('The renderer did not report a source line for this issue.', 'info');
@@ -5779,7 +5885,7 @@ encoding: reload.source.encoding,
               <button className="accent-button" type="submit" disabled={!project || isProjectSearching}>{isProjectSearching ? 'Searching…' : 'Search'}</button>
             </form>
             <div className="workbench-list search-results">
-              {projectSearchHits.map((hit, index) => <button key={`${hit.node.relativePath}-${hit.line}-${hit.column}-${index}`} onClick={() => { void openFile(hit.node, hit.line); setProjectSearchOpen(false); }}><span><strong>{compactPath(hit.node.relativePath)}</strong><code>Ln {hit.line}, Col {hit.column} · {hit.excerpt}</code></span><small>Open</small></button>)}
+              {projectSearchHits.map((hit, index) => <button key={`${hit.node.relativePath}-${hit.line}-${hit.column}-${index}`} onClick={() => { void openFile(hit.node, hit.line, hit.column); setProjectSearchOpen(false); }}><span><strong>{compactPath(hit.node.relativePath)}</strong><code>Ln {hit.line}, Col {hit.column} · {hit.excerpt}</code></span><small>Open</small></button>)}
               {project && projectSearchQuery && !isProjectSearching && !projectSearchHits.length && <div className="empty-workbench-state">No text matches yet. Press Search to scan the project’s text files.</div>}
               {!project && <div className="empty-workbench-state">Open a project folder to search across its text files.</div>}
             </div>
@@ -5828,7 +5934,8 @@ encoding: reload.source.encoding,
               <button className="accent-button" onClick={() => void runActivePython('run')} disabled={isTaskRunning}>{isTaskRunning ? 'Running…' : 'Run Python'}</button>
               <button className="outline-button" onClick={() => void runActivePython('test')} disabled={isTaskRunning}>Test Python</button>
             </> : taskManagedLatex ? null : <><button className="accent-button" onClick={() => void runPrimaryTask()} disabled={isTaskRunning}>{isTaskRunning ? 'Running…' : activeDocument.sourceType === 'metafont' ? 'Convert MetaFont to TTF' : activeDocument.sourceType === 'latex' ? `Compile LaTeX PDF with ${texPdfEngineLabel(texPdfEngine)}` : activeDocument.sourceType === 'tikz' ? `Compile TikZ PDF with ${texPdfEngineLabel(texPdfEngine)}` : 'Run active source build'}</button>{activeDocument.sourceType === 'latex' && <button className="outline-button" onClick={() => void runActiveBuild('dvi')} disabled={isTaskRunning} title="DVI always uses classic latex">Compile DVI · classic latex</button>}</>}<button className="outline-button" onClick={showActiveDiff} disabled={isTaskRunning}>Show Git diff</button></div>
-            <pre className="task-console-output">{taskOutput}</pre>
+            <BuildIssues issues={taskResult.issues} onSelect={jumpToBuildIssue} />
+            <pre className="task-console-output">{taskResult.text}</pre>
           </section>
         </div>
       )}
@@ -5947,7 +6054,11 @@ encoding: reload.source.encoding,
               onCopyImage={preview.kind === 'svg' ? copyPreviewPng : undefined}
               onExport={() => { closeOutputViewer(); setExportOpen(true); }}
               onPrompt={() => { closeOutputViewer(); setPromptOpen(true); }}
-              onJumpToError={(message) => {
+              onSelectIssue={(issue) => {
+                closeOutputViewer();
+                jumpToBuildIssue(issue);
+              }}
+              onJumpToError={activeDocument?.sourceType === 'latex' ? undefined : (message) => {
                 const line = lineFromRenderMessage(message);
                 if (line) { closeOutputViewer(); revealEditorLine(line); }
                 else showToast('The renderer did not report a source line for this issue.', 'info');

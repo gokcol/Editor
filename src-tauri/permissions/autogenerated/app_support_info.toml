@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-app-support-info"
+description = "Enables the app_support_info command without any pre-configured scope."
+commands.allow = ["app_support_info"]
+
+[[permission]]
+identifier = "deny-app-support-info"
+description = "Denies the app_support_info command without any pre-configured scope."
+commands.deny = ["app_support_info"]

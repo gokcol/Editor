@@ -198,6 +198,18 @@ export type PreviewState = {
   kind?: 'pdf' | 'svg' | 'html';
   content?: string;
   message?: string;
+  issues?: BuildIssue[];
+};
+
+export type BuildIssue = {
+  location: string;
+  line: number;
+  column?: number;
+  message: string;
+  severity: 'error' | 'warning';
+  documentId?: string;
+  projectRoot?: string;
+  file?: FileNode;
 };
 
 export type ExportFormat = 'png' | 'pdf' | 'dvi' | 'svg' | 'html' | 'ttf';
@@ -269,6 +281,8 @@ export type PythonRunResult = {
   exitCode?: number;
   timedOut?: boolean;
   command?: string;
+  /** On-disk path used by the interpreter, including for an unsaved buffer. */
+  sourcePath?: string;
 };
 
 export type GitStatusResponse = {

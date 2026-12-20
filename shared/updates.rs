@@ -41,6 +41,27 @@ impl Product {
     fn store_url(self) -> String {
         format!("https://apps.microsoft.com/detail/{}", self.store_id())
     }
+    fn review_link(self) -> Option<(&'static str, String)> {
+        #[cfg(target_os = "windows")]
+        return Some((
+            "Rate in Microsoft Store",
+            format!("ms-windows-store://review/?ProductId={}", self.store_id()),
+        ));
+        #[cfg(target_os = "macos")]
+        {
+            let id = match self {
+                Self::SevenTxt => option_env!("SEVENTXT_MAC_APP_STORE_ID"),
+                Self::Yedit => option_env!("YEDIT_MAC_APP_STORE_ID"),
+            }
+            .filter(|id| !id.is_empty() && id.bytes().all(|byte| byte.is_ascii_digit()))?;
+            Some((
+                "Rate in Mac App Store",
+                format!("https://apps.apple.com/app/id{id}?action=write-review"),
+            ))
+        }
+        #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+        None
+    }
     #[cfg(target_os = "windows")]
     fn store_identity(self) -> &'static str {
         match self {
@@ -48,6 +69,48 @@ impl Product {
             Self::Yedit => "OrhanGkl.Yedit",
         }
     }
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AboutInfo {
+    platform: &'static str,
+    arch: &'static str,
+    review_label: Option<&'static str>,
+}
+
+#[tauri::command]
+pub fn app_support_info(app: AppHandle) -> Result<AboutInfo, String> {
+    let product = Product::from_app(&app)?;
+    Ok(AboutInfo {
+        platform: match std::env::consts::OS {
+            "macos" => "macOS",
+            "windows" => "Windows",
+            other => other,
+        },
+        arch: std::env::consts::ARCH,
+        review_label: product.review_link().map(|(label, _)| label),
+    })
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum SupportDestination {
+    Github,
+    Review,
+}
+
+#[tauri::command]
+pub fn app_support_open(app: AppHandle, destination: SupportDestination) -> Result<(), String> {
+    let url = match destination {
+        SupportDestination::Github => "https://github.com/gokcol/Editor".to_owned(),
+        SupportDestination::Review => Product::from_app(&app)?
+            .review_link()
+            .map(|(_, url)| url)
+            .ok_or("The App Store review link is unavailable for this build.")?,
+    };
+    tauri_plugin_opener::open_url(url, None::<&str>)
+        .map_err(|_| "Could not open the review page.".to_owned())
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]

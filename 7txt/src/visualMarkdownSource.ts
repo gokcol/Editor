@@ -1,7 +1,7 @@
 type MarkdownNode = {
   type: string;
   children?: MarkdownNode[];
-  position?: { start: { offset?: number }; end: { offset?: number } };
+  position?: { start: { offset?: number; line?: number }; end: { offset?: number } };
   url?: string;
 };
 type Parse = (source: string) => MarkdownNode;
@@ -40,6 +40,7 @@ function sameBlocks(a: string[], b: string[]) {
 export function createVisualMarkdownSource(parse: Parse) {
   let current = snapshot('', parse);
   return {
+    blocks: () => current.blocks,
     load(source: string, serialized: string) {
       // Front matter uses Markdown-looking delimiters but has its own syntax.
       if (/^\uFEFF?(?:---|\+\+\+)[ \t]*\n[\s\S]*?\n(?:---|\+\+\+|\.\.\.)[ \t]*(?:\n|$)/.test(source)) return false;

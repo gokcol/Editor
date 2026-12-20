@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type WheelEvent as ReactWheelEvent } from 'react';
-import type { PreviewState, SourceType } from '../types';
+import type { BuildIssue, PreviewState, SourceType } from '../types';
 import { EXTRA_SOURCE_META } from '../engine/extraSources';
+import BuildIssues from './BuildIssues';
 
 export type PreviewBackground = 'grid' | 'checkerboard' | 'solid';
 
@@ -29,6 +30,7 @@ export type PreviewViewportProps = {
   onExport?: () => void;
   onPrompt?: () => void;
   onJumpToError?: (message: string) => void;
+  onSelectIssue?: (issue: BuildIssue) => void;
   /** Opens the output in a separate, larger viewer when the parent provides one. */
   onOpenViewer?: () => void;
   onClose?: () => void;
@@ -104,6 +106,7 @@ export default function PreviewViewport({
   onExport,
   onPrompt,
   onJumpToError,
+  onSelectIssue,
   onOpenViewer,
   onClose,
   closeLabel = 'Hide live preview',
@@ -347,6 +350,7 @@ export default function PreviewViewport({
             <span className="preview-viewport-error-emblem" aria-hidden="true">!</span>
             <strong>Preview could not be built</strong>
             <p>Fix the source and the preview will retry automatically.</p>
+            {onSelectIssue && <BuildIssues issues={preview.issues} onSelect={onSelectIssue} />}
             {preview.message && <pre>{preview.message}</pre>}
             {onJumpToError && <button className="preview-viewport-jump" type="button" onClick={() => onJumpToError(preview.message ?? '')}>Jump to issue</button>}
           </div>

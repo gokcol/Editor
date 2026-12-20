@@ -10,6 +10,8 @@
     "allow-updates-info",
     "allow-updates-check",
     "allow-updates-open",
+    "allow-app-support-info",
+    "allow-app-support-open",
     "allow-codex-ai-status",
     "allow-codex-ai-login",
     "allow-codex-ai-ask",

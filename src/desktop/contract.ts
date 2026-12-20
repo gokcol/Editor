@@ -92,7 +92,7 @@ export interface DesktopApi {
       | { ok: true; format: 'pdf'; dataUri: string; pdfPath: string; directory: string; engine: TexPdfEngine }
       | { ok: true; format: 'dvi'; dviPath: string; directory: string; engine: 'latex'; previewKind: 'svg'; svg: string }
       | { ok: true; format: 'dvi'; dviPath: string; directory: string; engine: 'latex'; previewKind: 'none'; warning: string }
-      | { ok: false; error: string }
+      | { ok: false; error: string; sourcePath?: string | null }
     >;
     metafont: (source: string, name: string) => Promise<
       | { ok: true; svg: string }

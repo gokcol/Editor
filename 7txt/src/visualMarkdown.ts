@@ -14,6 +14,7 @@ import { createVisualMarkdownSource } from './visualMarkdownSource';
 import { createVisualContextMenu } from './visualContextMenu';
 import type { ContextGroup } from './visualContextMenu';
 import { createVisualFind } from './visualMarkdownFind';
+import { blockAtLine, blockLocation, scrollToBlock, type MarkdownLocation } from './markdownLocation';
 import { createVisualLinkEditor } from './visualMarkdownLink';
 import { tableContextGroups } from './visualMarkdownTable';
 
@@ -318,8 +319,53 @@ export async function mountVisualMarkdown(
         view.focus();
       }, options);
       reflectToolbar();
+      const scroller = host.closest<HTMLElement>('.visual-document')!;
+      function locationBlocks() {
+        const lines: number[] = [];
+        function collect(nodes: ReturnType<typeof markdown.blocks>) {
+          for (const block of nodes) {
+            if (['paragraph', 'heading', 'code', 'thematicBreak', 'tableRow'].includes(block.type)) {
+              lines.push(block.position?.start.line ?? 1);
+            } else if (block.children) collect(block.children);
+          }
+        }
+        collect(markdown.blocks());
+        const blocks: { position: number; element: HTMLElement }[] = [];
+        view.state.doc.descendants((node, position) => {
+          const name = node.type.name;
+          if (['paragraph', 'heading', 'code_block', 'hr', 'table_row', 'table_header_row'].includes(name)) {
+            const element = view.nodeDOM(position);
+            if (element instanceof HTMLElement && (name !== 'paragraph' || node.content.size)) blocks.push({ position, element });
+            return false;
+          }
+        });
+        if (blocks.length === lines.length) return blocks.map((block, index) => ({ ...block, line: lines[index] }));
+        const topLevel: { position: number; element: HTMLElement; line: number }[] = [];
+        const sourceBlocks = markdown.blocks();
+        view.state.doc.forEach((_node, position, index) => {
+          const element = view.nodeDOM(position);
+          const line = sourceBlocks[index]?.position?.start.line;
+          if (element instanceof HTMLElement && line !== undefined) topLevel.push({ position, element, line });
+        });
+        return topLevel;
+      }
       return {
         focus: () => view.focus(),
+        location: () => {
+          const blocks = locationBlocks();
+          const position = view.state.selection.head;
+          const following = blocks.findIndex(block => block.position >= position);
+          return blockLocation(scroller, blocks, blocks[following < 0 ? blocks.length - 1 : following - 1]);
+        },
+        showLocation: (location: MarkdownLocation) => {
+          const block = blockAtLine(locationBlocks(), location.line);
+          if (block) {
+            const { doc, tr } = view.state;
+            view.dispatch(tr.setSelection(Selection.near(doc.resolve(block.position + 1))));
+          }
+          view.focus();
+          scrollToBlock(scroller, block, location);
+        },
         search,
         selectedText: () => {
           const { doc, selection } = view.state;
