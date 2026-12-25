@@ -85,6 +85,36 @@ async function stop({ child, browser }) {
   await delay(700);
 }
 
+async function verifyPrintLayout(page, app, expected) {
+  // Stop at the system dialog boundary on the disposable Windows runner.
+  await page.evaluate(() => {
+    window.print = () => {
+      window.dispatchEvent(new Event('beforeprint'));
+      window.printRequested = true;
+    };
+  });
+  await page.keyboard.press('Control+p');
+  if (app === 'Yedit') {
+    await page.locator('.quick-open-modal').waitFor();
+    assert.ok(!await page.evaluate(() => window.printRequested), 'Ctrl+P stays with Quick Open');
+    await page.keyboard.press('Escape');
+    await page.locator('.quick-open-modal').waitFor({ state: 'hidden' });
+    await page.keyboard.press('Control+Shift+p');
+    await page.locator('.palette-input input').fill('print');
+    await page.locator('.palette-list button').filter({ hasText: 'Print…' }).click();
+  }
+  await page.waitForFunction(() => window.printRequested);
+  const output = page.locator(app === '7TXT' ? '.print-document' : '#print-document');
+  assert.equal(await output.isVisible(), false);
+  await page.emulateMedia({ media: 'print' });
+  assert.equal(await output.isVisible(), true);
+  assert.equal((await output.textContent()).replaceAll('\r\n', '\n'), expected);
+  assert.equal(await page.locator(app === '7TXT' ? '.app-shell' : '#root').isVisible(), false);
+  await page.emulateMedia({ media: 'screen' });
+  await page.evaluate(() => window.dispatchEvent(new Event('afterprint')));
+  assert.equal(await output.isVisible(), false);
+}
+
 for (const app of apps) {
   const initial = 'Native Windows fixture — Türkçe ıİşğü\nSecond line\n';
   const saved = `Saved by ${app} on Windows — ıİşğü\nA new line\n`;
@@ -134,13 +164,16 @@ for (const app of apps) {
     }, `${app} durable recovery checkpoint in ${checkpoints.join(' or ')}`);
     assert.ok(!(await readFile(checkpoint, 'utf8')).includes('Recovery could not be saved'));
     await page.screenshot({ path: join(reportDir, `${app}-Windows-editing.png`) });
+    const verifyPrint = process.env.EDITOR_VERIFY_UPDATES === '1';
+    if (verifyPrint) await verifyPrintLayout(page, app, recovered);
     await stop(session); session = undefined;
     session = await start(app, [], ports[app]);
     await eventually(async () => app === '7TXT'
       ? (await session.page.locator('textarea.editor:not(.editor-secondary)').inputValue()).includes('Keep this draft')
       : normalize(await session.page.locator('.monaco-editor .view-lines').first().innerText()).includes('Keep this draft'), `${app} recovery after crash`);
     await session.page.screenshot({ path: join(reportDir, `${app}-Windows-recovery.png`) });
-    results.push({ app, nativeFileOpen: true, unicodeSave: true, recoveryCheckpoint: true, crashRecovery: true, checkpoint });
+    results.push({ app, nativeFileOpen: true, unicodeSave: true, recoveryCheckpoint: true, crashRecovery: true,
+      printLayout: verifyPrint || undefined, checkpoint });
   } catch (error) {
     await session?.page.screenshot({ path: join(reportDir, `${app}-Windows-failure.png`) }).catch(() => {});
     throw error;

@@ -64,6 +64,7 @@ pub fn build_menu<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
     let save_as = action_item(app, "save-as", "Save As…", Some("CmdOrCtrl+Shift+S"))?;
     let encoding = action_item(app, "encoding", "Text Encoding…", None)?;
     let export = action_item(app, "export", "Export…", Some("CmdOrCtrl+E"))?;
+    let print = action_item(app, "print", "Print…", None)?;
     let project_task_file = action_item(app, "project-task-file", "Project Tasks…", None)?;
 
     let diagrams = SubmenuBuilder::new(app, "Diagram & Documents")
@@ -139,6 +140,7 @@ pub fn build_menu<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
         .item(&encoding)
         .separator()
         .item(&export)
+        .item(&print)
         .build()?;
 
     let undo = action_item(app, "undo", "Undo", Some("CmdOrCtrl+Z"))?;

@@ -578,8 +578,35 @@ kbd { display: inline-flex; align-items: center; justify-content: center; min-wi
 .app-shell[data-ui-scale="large"] { --ui-scale: 1.17; width: 85.47%; height: 85.47vh; height: 85.47dvh; }
 .app-shell[data-ui-scale="very-large"] { --ui-scale: 1.28; width: 78.13%; height: 78.13vh; height: 78.13dvh; }
 
+.print-document { display: none; }
+
 @media print {
-  .titlebar, .document-tabs, .toolbar, .findbar, .sidebar, .sidebar-resizer, .preview-resizer, .statusbar, .editor-pane, .external-change, .toast, .command-palette { display: none !important; }
-  .app-shell, .workspace, .preview-pane { display: block !important; height: auto !important; background: white !important; }
-  .markdown-preview { overflow: visible; max-width: none; padding: 0; color: #111; }
+  @page { margin: 12mm; }
+  html, body, #app { width: auto; height: auto; overflow: visible; background: white; color-scheme: light; }
+  .app-shell:not(.media-document), .media-document > :not(.workspace),
+  .media-document .workspace > :not(.media-pane) { display: none !important; }
+  .media-document, .media-document .workspace { display: block; width: auto; height: auto; transform: none; }
+
+  .print-document {
+    --preview-heading-ink: #111;
+    --preview-muted: #333;
+    --line: #bbb;
+    --soft: #eee;
+    --paper: white;
+    display: block;
+    height: auto;
+    overflow: visible;
+    overflow-wrap: anywhere;
+    padding: 0;
+    color: #111;
+  }
+  .print-document:not(.markdown-preview) {
+    white-space: pre-wrap;
+    font: 11pt/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  }
+  .print-document pre { overflow: visible; background: none; color: inherit; }
+  .print-document .markdown-table-wrap { overflow: visible; }
+  .print-document table { min-width: 0; }
+  .print-document tr { break-inside: avoid; }
+  .print-document :is(h1, h2, h3, h4, h5, h6) { break-after: avoid; }
 }

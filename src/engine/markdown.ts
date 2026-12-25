@@ -6,9 +6,25 @@ export type PreviewAppearance = 'dark' | 'light';
 const markdownSanitizeOptions = { USE_PROFILES: { html: true } } as const;
 const svgSanitizeOptions = { USE_PROFILES: { html: true, svg: true, svgFilters: true }, ADD_TAGS: ['style'] };
 
+function parseMarkdown(source: string) {
+  return marked.parse(source, { gfm: true, breaks: false }) as string;
+}
+
+export function printableMarkdown(source: string) {
+  // Print content shares the workbench DOM. Keep document styles, forms and
+  // external resources out of it. Diagram fences remain readable as source.
+  return DOMPurify.sanitize(parseMarkdown(source), {
+    ALLOWED_TAGS: [
+      'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'p', 'br', 'hr', 'blockquote', 'strong', 'em', 'del',
+      'a', 'pre', 'code', 'ol', 'ul', 'li', 'input', 'table', 'thead', 'tbody', 'tr', 'th', 'td',
+    ],
+    ALLOWED_ATTR: ['href', 'start', 'type', 'checked', 'disabled', 'align', 'colspan', 'rowspan'],
+    RETURN_DOM_FRAGMENT: true,
+  });
+}
+
 export async function renderMarkdownSource(source: string, renderMermaid: (source: string) => Promise<string>) {
-  const parsed = marked.parse(source, { gfm: true, breaks: false }) as string;
-  const document = new DOMParser().parseFromString(DOMPurify.sanitize(parsed, markdownSanitizeOptions), 'text/html');
+  const document = new DOMParser().parseFromString(DOMPurify.sanitize(parseMarkdown(source), markdownSanitizeOptions), 'text/html');
   const mermaidBlocks = Array.from(document.querySelectorAll<HTMLElement>('pre > code.language-mermaid'));
 
   for (const code of mermaidBlocks) {

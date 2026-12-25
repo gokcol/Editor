@@ -111,7 +111,7 @@ const SESSION_KEY = '7txt:workspace-session:v1';
 const WORKBENCH_STATE_KEY = '7txt:workbench-state:v1';
 const RECOVERY_KEY = '7txt:recovery-drafts:v1';
 const SAVE_TARGET_MISSING_PREFIX = 'SAVE_TARGET_MISSING:';
-const APP_VERSION = '1.0.5';
+const APP_VERSION = '1.0.6';
 const MAX_RECENTS = 14;
 const MAX_FOLDER_BOOKMARKS = 12;
 const MAX_TIMELINE_SNAPSHOTS = 16;
@@ -327,9 +327,11 @@ app.innerHTML = `
       </div>
     </section>
   </main>
+  <article class="print-document"></article>
 `;
 
 const shell = required<HTMLElement>('.app-shell');
+const printContent = required<HTMLElement>('.print-document');
 const editor = required<HTMLTextAreaElement>('.editor');
 let aiSelectionPane: 'primary' | 'secondary' = 'primary';
 const secondaryEditor = required<HTMLTextAreaElement>('.editor-secondary');
@@ -1047,9 +1049,10 @@ function helpMarkup(section: HelpSection) {
         <section class="help-topic" aria-labelledby="help-topic-title">
           <p class="help-eyebrow">RELEASE NOTES</p>
           <h2 id="help-topic-title">What’s new in ${APP_VERSION}</h2>
-          <p class="help-lede">Keep your place as you move between reading and editing Markdown.</p>
+          <p class="help-lede">Print the full document, including your latest unsaved edits.</p>
           <div class="release-history">
-            <article class="release-entry current"><div class="release-version">${APP_VERSION}</div><div><h3>Keep your place in Markdown</h3><ul><li>Switch between Source, Split, Preview, and Visual Edit at the same passage.</li><li>Copy your version from About and find the keyboard shortcuts, updates, and feedback links there.</li></ul></div></article>
+            <article class="release-entry current"><div class="release-version">${APP_VERSION}</div><div><h3>Printing fixes</h3><ul><li>Fixed a blank page when printing plain text.</li><li>Long Markdown documents now print across pages. Printing keeps your current view open.</li></ul></div></article>
+            <article class="release-entry"><div class="release-version">1.0.5</div><div><h3>Keep your place in Markdown</h3><ul><li>Switch between Source, Split, Preview, and Visual Edit at the same passage.</li><li>Copy your version from About and find the keyboard shortcuts, updates, and feedback links there.</li></ul></div></article>
             <article class="release-entry"><div class="release-version">1.0.4</div><div><h3>Visual Markdown editing</h3><ul><li>Open Preview and choose Edit to use the compact formatting toolbar. Choose Done to return to reading.</li><li>Right-click tables and lists for editing commands. Click a link to edit, open, or remove it.</li><li>Use the magnifying glass to find and replace in the formatted document.</li><li>Source and Split remain available. Switching views preserves the Markdown file.</li></ul></div></article>
             <article class="release-entry"><div class="release-version">1.0.3</div><div><h3>A simpler file toolbar</h3><ul><li>Use the New tab icon for Text and Markdown.</li><li>Use the Open folder icon for Open File and Open Recent.</li><li>Save sits beside the two menus. Save As is in the File menu and command palette.</li></ul></div></article>
             <article class="release-entry"><div class="release-version">1.0.2</div><div><h3>Check for app updates</h3><ul><li>Check for Updates from the app menu, Help, About, or the command palette.</li><li>Choose optional daily checks, off by default, with a small notice when an update is available.</li><li>Direct macOS and Windows installations check GitHub; Microsoft Store installations check the Store.</li><li>Downloads open only when requested. Your documents and file paths stay on your device.</li></ul></div></article>
@@ -3591,15 +3594,31 @@ async function exportPdf() {
   } catch (error) { showToast(error instanceof Error ? error.message : String(error), 'error'); }
 }
 
+function preparePrintContent() {
+  printContent.replaceChildren();
+  if (workspaceEmpty || isMediaDocument(documentState) || !documentState.content.trim()) return;
+  printContent.classList.toggle('markdown-preview', documentState.isMarkdown);
+  if (documentState.isMarkdown) printContent.innerHTML = renderMarkdown(documentState.content);
+  else printContent.textContent = documentState.content;
+}
+
+window.addEventListener('beforeprint', preparePrintContent);
+window.addEventListener('afterprint', () => printContent.replaceChildren());
+
 async function printDocument() {
-  if (documentState.isMarkdown && viewMode !== 'preview') setViewMode('preview');
+  if (workspaceEmpty || (!isMediaDocument(documentState) && !documentState.content.trim())) {
+    showToast('There’s no text to print.');
+    return;
+  }
   derivedViews.flush();
+  // The native print sheet can start before the webview dispatches beforeprint.
+  preparePrintContent();
   await new Promise<void>((resolve) => window.requestAnimationFrame(() => window.requestAnimationFrame(() => resolve())));
   try {
     await invoke('print_window');
-    showToast('In the macOS print dialog, choose PDF → Save as PDF.');
   } catch (error) {
-    showToast(error instanceof Error ? error.message : String(error), 'error');
+    printContent.replaceChildren();
+    showToast(errorMessage(error), 'error');
   }
 }
 

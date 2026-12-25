@@ -11,6 +11,7 @@ import { CODE_SOURCE_TYPES, SOURCE_TYPES, SOURCE_TYPES_VERSION, SOURCE_FILENAME_
 import { EXTRA_SOURCE_META, EXTRA_SOURCE_TYPES, isExtraSourceType } from './engine/extraSources';
 import { formatSource } from './engine/formatters';
 import { markdownPreviewDocument, renderMarkdownSource, type PreviewAppearance } from './engine/markdown';
+import { printDocument } from './engine/print';
 import { registerFoundryLanguages } from './engine/monacoLanguages';
 import { references } from './engine/references';
 import { readSnapshots, rememberSnapshot, type LocalSnapshot } from './engine/localHistory';
@@ -118,6 +119,17 @@ const RELEASE_HISTORY = [
   {
     version: APP_VERSION,
     label: 'Current release',
+    title: 'Print the active document',
+    description: 'Choose File → Print… or search for Print in the Command Palette.',
+    highlights: [
+      'Print the full document, including unsaved edits and lines outside the visible area.',
+      'Markdown prints with formatting. Code and plain text keep their indentation.',
+      '⌘P on macOS and Ctrl+P on Windows still open Quick Open.',
+    ],
+  },
+  {
+    version: '1.0.5',
+    label: 'Previous release',
     title: 'Jump to LaTeX and Python errors',
     description: 'Click an issue in the Task Console, LaTeX preview, or Python output to jump to its source location.',
     highlights: [
@@ -128,7 +140,7 @@ const RELEASE_HISTORY = [
   },
   {
     version: '1.0.2',
-    label: 'Previous release',
+    label: 'Earlier release',
     title: 'Check for app updates',
     description: 'An optional update checker for macOS and Windows, available from the app menu, Help, About, and the command palette.',
     highlights: [
@@ -3685,6 +3697,18 @@ encoding: reload.source.encoding,
     showToast('Reference inserted.', 'success');
   }, [activeDocument, showToast]);
 
+  const printActive = useCallback(async () => {
+    if (!activeDocument?.value.trim()) {
+      showToast('There’s no text to print.', 'info');
+      return;
+    }
+    try {
+      await printDocument(activeDocument);
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : String(error), 'error');
+    }
+  }, [activeDocument, showToast]);
+
   const exportActive = useCallback(async (format: ExportFormat) => {
     if (!activeDocument) return;
     setIsExporting(true);
@@ -4465,6 +4489,7 @@ encoding: reload.source.encoding,
     })),
     { id: 'save', label: 'Save active file', hint: '⌘S', group: 'File', run: () => saveDocument(false) },
     { id: 'save-as', label: 'Save active file as…', hint: '⌘⇧S', group: 'File', run: () => saveDocument(true) },
+    { id: 'print', label: 'Print…', hint: '', group: 'File', run: printActive },
     { id: 'encoding', label: `Text encoding: ${encodingLabel(activeDocument?.encoding)}`, hint: '', group: 'File', run: openEncodingDialog },
     {
       id: 'render',
@@ -4606,7 +4631,7 @@ encoding: reload.source.encoding,
       // never unexpectedly bring a starter or an existing document forward.
       run: () => createBlankScratchpad(type),
     })),
-  ], [activeDocument, availableProjectTasks, availableTemplateSourceTypes.length, clearRecentEntries, showRecentEntries, createBlankScratchpad, createProjectTaskConfig, documents, enabledSourceTypes, formatActive, inferActiveJsonSchema, latexPreviewMode, minifyActiveJson, newProject, openAbout, openGitPanel, openHelp, openJsonPrompt, openNewSource, openOutputViewer, openProject, openStandaloneFile, openUpdates, openWhatsNew, prettyPrintActiveJson, project, projectBuildTask, projectPreviewTask, refreshProject, renderActivePreview, resetPanelLayout, runActivePython, runPrimaryTask, runProjectTask, saveDocument, settings.editorMinimap, settings.previewAutoRender, showActiveDiff, taskManagedLatex, texPdfEngine, togglePanel, updatePanel, validateActiveJson, zenMode]);
+  ], [activeDocument, availableProjectTasks, availableTemplateSourceTypes.length, clearRecentEntries, showRecentEntries, createBlankScratchpad, createProjectTaskConfig, documents, enabledSourceTypes, formatActive, inferActiveJsonSchema, latexPreviewMode, minifyActiveJson, newProject, openAbout, openGitPanel, openHelp, openJsonPrompt, openNewSource, openOutputViewer, openProject, openStandaloneFile, openUpdates, openWhatsNew, prettyPrintActiveJson, printActive, project, projectBuildTask, projectPreviewTask, refreshProject, renderActivePreview, resetPanelLayout, runActivePython, runPrimaryTask, runProjectTask, saveDocument, settings.editorMinimap, settings.previewAutoRender, showActiveDiff, taskManagedLatex, texPdfEngine, togglePanel, updatePanel, validateActiveJson, zenMode]);
 
   const actionRef = useRef(actions);
   actionRef.current = actions;
@@ -5033,7 +5058,7 @@ encoding: reload.source.encoding,
           <button type="button" className="icon-button" autoFocus onClick={() => setWhatsNewOpen(false)} title="Close What’s New" aria-label="Close What’s New">×</button>
         </div>
         <div className="release-content">
-          <div className="release-hero"><span>Yedit <strong>{APP_VERSION}</strong></span><p id="release-description">Jump from LaTeX and Python diagnostics to the source.</p></div>
+          <div className="release-hero"><span>Yedit <strong>{APP_VERSION}</strong></span><p id="release-description">Print text, code, and formatted Markdown.</p></div>
           <ol className="release-history" aria-label="Yedit version history">
             {RELEASE_HISTORY.map((release, index) => <li key={release.version} className={index === 0 ? 'current' : ''}>
               <div className="release-heading"><div><strong>v{release.version}</strong><span>{release.label}</span></div><h3>{release.title}</h3></div>

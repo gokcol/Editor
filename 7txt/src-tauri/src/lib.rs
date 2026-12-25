@@ -758,7 +758,7 @@ fn export_document(
 fn print_window(window: tauri::WebviewWindow) -> Result<(), String> {
     window
         .print()
-        .map_err(|error| format!("Could not open the macOS print dialog: {error}"))
+        .map_err(|error| format!("Could not open the print dialog: {error}"))
 }
 
 #[tauri::command]

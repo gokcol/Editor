@@ -201,6 +201,13 @@ async function functionalTests() {
   assert.doesNotMatch(result.preview, /Stale/);
   await page.evaluate(() => { window.__7txtTest.insert(' print-latest'); return window.__7txtTest.print(); });
   assert.match((await state(page)).preview, /print-latest/);
+  const printout = page.locator('.print-document');
+  assert.equal(await printout.isVisible(), false);
+  await page.emulateMedia({ media: 'print' });
+  assert.equal(await page.locator('.app-shell').isVisible(), false);
+  assert.equal(await printout.locator('h1').textContent(), 'Other document');
+  assert.match(await printout.textContent(), /print-latest/);
+  await page.emulateMedia({ media: 'screen' });
   console.log('PASS hidden previews/outlines, tab switching, and fresh print output');
 
   await page.evaluate(() => window.__7txtTest.mode('split'));
@@ -209,6 +216,34 @@ async function functionalTests() {
   await page.setViewportSize({ width: 1160, height: 780 });
   await page.waitForFunction(() => window.__7txtTest.state().preview.includes('print-latest'));
   console.log('PASS responsive preview hide and reopen');
+
+  await page.evaluate(async () => {
+    window.__7txtTest.mode('edit');
+    await window.__7txtTest.print();
+  });
+  assert.equal(await page.locator('.app-shell').getAttribute('data-mode'), 'edit');
+  assert.match(await printout.textContent(), /print-latest/);
+  const plainText = '  <tag> & Türkçe\n'.repeat(200);
+  await page.evaluate(async text => {
+    window.__7txtTest.load(text);
+    window.__7txtTest.insert('unsaved end');
+    await window.__7txtTest.print();
+  }, plainText);
+  await page.emulateMedia({ media: 'print' });
+  assert.equal(await printout.isVisible(), true);
+  assert.equal(await printout.textContent(), plainText + 'unsaved end');
+  assert.ok(await printout.evaluate(element => element.offsetHeight > window.innerHeight));
+  await page.emulateMedia({ media: 'screen' });
+  await page.evaluate(() => window.dispatchEvent(new Event('afterprint')));
+  assert.equal(await printout.textContent(), '');
+  const printCalls = await page.evaluate(async () => {
+    const before = window.__desktopTest.counts.print_window;
+    window.__7txtTest.load('  \n');
+    await window.__7txtTest.print();
+    return window.__desktopTest.counts.print_window - before;
+  });
+  assert.equal(printCalls, 0);
+  console.log('PASS plain text printing, unsaved edits, and multipage layout');
 
   await page.evaluate(() => {
     window.__7txtTest.load('first\nTürkçe first\nlast');
