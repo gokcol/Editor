@@ -1,1 +1,1 @@
-7TXT keeps your place when you switch between Source, Split, Preview, and Visual Edit in Markdown. Choose Edit to start near the passage you were reading, then choose Done to return to it. The redesigned About panel puts the version, shortcuts, and update checks in one place.
+Fixed a blank page when printing plain text. Print now includes your unsaved edits. Long Markdown documents print across pages with formatting, and your current view stays open.

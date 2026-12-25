@@ -1,1 +1,1 @@
-Click a LaTeX or Python build error to open its source file and jump to the reported line and column when available. The full build log is still available. The redesigned About panel puts the version, shortcuts, and update checks in one place.
+Print the full document from File > Print or the Command Palette, including unsaved edits. Markdown prints with formatting. Code and plain text keep their indentation. Ctrl+P still opens Quick Open.

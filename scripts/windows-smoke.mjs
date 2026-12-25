@@ -164,7 +164,7 @@ for (const app of apps) {
     }, `${app} durable recovery checkpoint in ${checkpoints.join(' or ')}`);
     assert.ok(!(await readFile(checkpoint, 'utf8')).includes('Recovery could not be saved'));
     await page.screenshot({ path: join(reportDir, `${app}-Windows-editing.png`) });
-    const verifyPrint = process.env.EDITOR_VERIFY_UPDATES === '1';
+    const verifyPrint = process.env.EDITOR_VERIFY_UPDATES === '1' || process.env.EDITOR_VERIFY_STORE_UPDATES === '1';
     if (verifyPrint) await verifyPrintLayout(page, app, recovered);
     await stop(session); session = undefined;
     session = await start(app, [], ports[app]);
