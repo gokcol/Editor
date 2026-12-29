@@ -11,7 +11,7 @@ test('automatic checks require explicit opt-in and use a daily attempt throttle'
   prefs.lastAttempt = UPDATE_INTERVAL;
   assert.equal(updateCheckDue(prefs, UPDATE_INTERVAL + 1), false);
   assert.equal(updateCheckDue(prefs, UPDATE_INTERVAL * 2), true);
-  assert.equal(updateCheckDue(prefs, UPDATE_INTERVAL - 1), true, 'clock rollback cannot block checks indefinitely');
+  assert.equal(updateCheckDue(prefs, UPDATE_INTERVAL - 1), false, 'clock rollback must not trigger another attempt');
 });
 
 test('malformed preferences cannot enable automatic checks or retain invalid timestamps', () => {

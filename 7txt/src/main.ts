@@ -5,8 +5,9 @@ import { getDocument, GlobalWorkerOptions, type PDFDocumentProxy } from 'pdfjs-d
 import pdfWorkerUrl from 'pdfjs-dist/legacy/build/pdf.worker.mjs?url';
 import brandIconUrl from '../src-tauri/icons/7txt-icon.svg?url';
 import './styles.css';
-import '../../shared/about.css';
-import { aboutVersion, openAboutFeedback, readAboutInfo, type AboutInfo } from '../../shared/about';
+import packageMetadata from '../package.json';
+import { rememberFocus } from '../../shared/editorFocus';
+import { textGuide } from './information';
 import { createRecoveryQueue, flushStableRecovery } from '../../shared/recoveryQueue';
 import { confirmTabClose } from '../../shared/tabClose';
 import { isCloseConfirmationOpen, showCloseConfirmation } from '../../shared/closeConfirmation';
@@ -27,7 +28,6 @@ type ViewMode = 'edit' | 'split' | 'preview' | 'visual';
 type VisualEditor = Awaited<ReturnType<typeof import('./visualMarkdown').mountVisualMarkdown>>;
 type DocumentKind = 'text' | 'pdf' | 'image';
 type AnnotationKind = 'highlight' | 'note';
-type HelpSection = 'getting-started' | 'shortcuts' | 'whats-new' | 'about';
 type MediaAnnotation = { id: string; kind: AnnotationKind; x: number; y: number; width?: number; height?: number; text?: string; color: string; page?: number };
 type AnnotationDrag =
   | { mode: 'move'; id: string; pointerId: number; dx: number; dy: number }
@@ -111,7 +111,6 @@ const SESSION_KEY = '7txt:workspace-session:v1';
 const WORKBENCH_STATE_KEY = '7txt:workbench-state:v1';
 const RECOVERY_KEY = '7txt:recovery-drafts:v1';
 const SAVE_TARGET_MISSING_PREFIX = 'SAVE_TARGET_MISSING:';
-const APP_VERSION = '1.0.6';
 const MAX_RECENTS = 14;
 const MAX_FOLDER_BOOKMARKS = 12;
 const MAX_TIMELINE_SNAPSHOTS = 16;
@@ -320,12 +319,6 @@ app.innerHTML = `
       </div>
     </section>
     <section class="timeline-panel overlay-panel" hidden aria-label="Document timeline"><div class="overlay-card timeline-card"><div class="overlay-heading"><strong>Local timeline</strong><button data-action="close-timeline" aria-label="Close timeline">×</button></div><p class="timeline-intro">Saved locally in this browser profile. Restore a snapshot into the current tab.</p><div class="timeline-list"></div></div></section>
-    <section class="help-panel overlay-panel" hidden role="dialog" aria-modal="true" aria-labelledby="help-title">
-      <div class="overlay-card help-card">
-        <div class="overlay-heading"><div class="help-title"><strong id="help-title">7TXT Help</strong><span>Version ${APP_VERSION}</span></div><button data-action="close-help" aria-label="Close Help">×</button></div>
-        <div class="help-layout"><nav class="help-nav" aria-label="Help topics"><button type="button" data-help-section="getting-started">Getting started</button><button type="button" data-help-section="shortcuts">Keyboard shortcuts</button><button type="button" data-help-section="whats-new">What’s new</button><button type="button" data-help-section="about">About 7TXT</button></nav><div class="help-content" tabindex="0"></div></div>
-      </div>
-    </section>
   </main>
   <article class="print-document"></article>
 `;
@@ -394,8 +387,6 @@ const quickSwitchInput = required<HTMLInputElement>('.quick-switcher input');
 const quickSwitchList = required<HTMLElement>('.quick-switch-list');
 const timelinePanel = required<HTMLElement>('.timeline-panel');
 const timelineList = required<HTMLElement>('.timeline-list');
-const helpPanel = required<HTMLElement>('.help-panel');
-const helpContent = required<HTMLElement>('.help-content');
 const writingProgress = required<HTMLButtonElement>('.writing-progress');
 const tabList = required<HTMLElement>('.tab-list');
 const openTabsToggle = required<HTMLButtonElement>('.open-tabs-toggle');
@@ -417,7 +408,6 @@ let tabDrag: { id: string; pointerId: number; startX: number; dragging: boolean 
 let viewMode: ViewMode = savedWorkbenchState.viewMode || 'split';
 let visualEditor: VisualEditor | undefined;
 let visualRequest: { id: string } | undefined;
-let aboutInfo: AboutInfo | undefined;
 let pendingVisualLocation: { id: string; location: MarkdownLocation } | undefined;
 let markdownNavigationPane: HTMLElement = editor;
 const visualPane = required<HTMLElement>('.visual-markdown');
@@ -473,11 +463,14 @@ const derivedViews = createDeferredTask(renderDerivedViews, 200, {
 });
 let autosaveInFlight = false;
 let commandSelection = 0;
-let helpSection: HelpSection = 'getting-started';
+let restorePaletteFocus: (() => void) | undefined;
 const updateChecker = createUpdateController(createNativeUpdatesApi(), {
-  appName: '7TXT', installedVersion: APP_VERSION,
-  releaseNotes: 'Check for Updates from the app menu, Help, About or the command palette. Optional daily checks are off by default. Direct installations use GitHub; Store installations use Microsoft Store. Downloads open only when requested.',
-  canNotify: () => recoveryReady && !shell.inert && !isCloseConfirmationOpen() && !isAskAiOpen() && helpPanel.hidden,
+  ...textGuide, appName: '7TXT', icon: brandIconUrl, installedVersion: packageMetadata.version,
+  settings: editorSettings, restoreFocus: focusActiveEditor,
+  references: [{ title: 'Open-source acknowledgements', entries: [['7TXT', 'MIT'], ['Built with', 'Tauri, TypeScript and PDF.js']] }],
+  canNotify: () => recoveryReady && !shell.inert && !isCloseConfirmationOpen() && !isAskAiOpen()
+    && recentFilesPanel.hidden && quickSwitcher.hidden && timelinePanel.hidden && commandPalette.hidden,
+  onUpdateLabel: () => { if (!commandPalette.hidden) renderCommandPalette(); },
 });
 let recentFilesPreviousFocus: HTMLElement | null = null;
 let recentFilesInertSiblings: { element: HTMLElement; wasInert: boolean }[] = [];
@@ -1019,117 +1012,28 @@ function closeTimeline() {
   focusActiveEditor();
 }
 
-function isHelpSection(value: string | undefined): value is HelpSection {
-  return value === 'getting-started' || value === 'shortcuts' || value === 'whats-new' || value === 'about';
-}
-
-function helpMarkup(section: HelpSection) {
-  switch (section) {
-    case 'shortcuts':
-      return `
-        <section class="help-topic" aria-labelledby="help-topic-title">
-          <p class="help-eyebrow">MOVE QUICKLY</p>
-          <h2 id="help-topic-title">Keyboard shortcuts</h2>
-          <p class="help-lede">The essentials are intentionally familiar on macOS. Use <kbd>Esc</kbd> to dismiss any sheet, menu, Focused Reading, or Zen mode.</p>
-          <div class="shortcut-list">
-            <div><kbd>⌘N</kbd><span>New text tab</span></div><div><kbd>⇧⌘N</kbd><span>New Markdown tab</span></div>
-            <div><kbd>⌘O</kbd><span>Open a file</span></div><div><kbd>⇧⌘O</kbd><span>Open a folder</span></div>
-            <div><kbd>⌘S</kbd><span>Save</span></div><div><kbd>⇧⌘S</kbd><span>Save As</span></div>
-            <div><kbd>⌘W</kbd><span>Close current tab</span></div><div><kbd>⌘F</kbd><span>Find</span></div>
-            <div><kbd>⌘L</kbd><span>Go to line</span></div><div><kbd>⌘K</kbd><span>Quick switcher</span></div>
-            <div><kbd>⇧⌘P</kbd><span>Command Palette</span></div><div><kbd>⇧⌘B</kbd><span>Show or hide Files sidebar</span></div>
-            <div><kbd>⌘1</kbd><span>Source view</span></div><div><kbd>⌘2</kbd><span>Split Markdown preview</span></div>
-            <div><kbd>⌘3</kbd><span>Markdown preview</span></div><div><kbd>⌘4</kbd><span>Edit formatted Markdown</span></div>
-            <div><kbd>⌘Z</kbd><span>Undo</span></div>
-          </div>
-          <p class="help-note">Use the Command Palette for less-frequent actions such as export, typography, reflow, themes, and document tools.</p>
-        </section>`;
-    case 'whats-new':
-      return `
-        <section class="help-topic" aria-labelledby="help-topic-title">
-          <p class="help-eyebrow">RELEASE NOTES</p>
-          <h2 id="help-topic-title">What’s new in ${APP_VERSION}</h2>
-          <p class="help-lede">Print the full document, including your latest unsaved edits.</p>
-          <div class="release-history">
-            <article class="release-entry current"><div class="release-version">${APP_VERSION}</div><div><h3>Printing fixes</h3><ul><li>Fixed a blank page when printing plain text.</li><li>Long Markdown documents now print across pages. Printing keeps your current view open.</li></ul></div></article>
-            <article class="release-entry"><div class="release-version">1.0.5</div><div><h3>Keep your place in Markdown</h3><ul><li>Switch between Source, Split, Preview, and Visual Edit at the same passage.</li><li>Copy your version from About and find the keyboard shortcuts, updates, and feedback links there.</li></ul></div></article>
-            <article class="release-entry"><div class="release-version">1.0.4</div><div><h3>Visual Markdown editing</h3><ul><li>Open Preview and choose Edit to use the compact formatting toolbar. Choose Done to return to reading.</li><li>Right-click tables and lists for editing commands. Click a link to edit, open, or remove it.</li><li>Use the magnifying glass to find and replace in the formatted document.</li><li>Source and Split remain available. Switching views preserves the Markdown file.</li></ul></div></article>
-            <article class="release-entry"><div class="release-version">1.0.3</div><div><h3>A simpler file toolbar</h3><ul><li>Use the New tab icon for Text and Markdown.</li><li>Use the Open folder icon for Open File and Open Recent.</li><li>Save sits beside the two menus. Save As is in the File menu and command palette.</li></ul></div></article>
-            <article class="release-entry"><div class="release-version">1.0.2</div><div><h3>Check for app updates</h3><ul><li>Check for Updates from the app menu, Help, About, or the command palette.</li><li>Choose optional daily checks, off by default, with a small notice when an update is available.</li><li>Direct macOS and Windows installations check GitHub; Microsoft Store installations check the Store.</li><li>Downloads open only when requested. Your documents and file paths stay on your device.</li></ul></div></article>
-            <article class="release-entry"><div class="release-version">1.0.0</div><div><h3>A complete everyday workspace</h3><ul><li>Reliable, reorderable tabs, an all-tabs list, bulk close commands, and restored workspace state.</li><li>A navigable folder browser with recents, bookmarks, home/Documents shortcuts, and broad text-file opening based on content rather than filename extension.</li><li>Markdown tables, a resizable preview, Markdown-only Focused Reading, clean PDF/HTML export, plus local timeline and recovery.</li><li>PDF and image viewing with local highlight and note annotations.</li><li>Editor fonts, sizes, surfaces, themes, interface scaling, line numbers, and explicit text encoding for opening and saving.</li></ul></div></article>
-            <article class="release-entry"><div class="release-version muted">0.1.10</div><div><h3>The foundation</h3><p>Native text and Markdown editing, local save/open, basic preview, files sidebar, and a deliberately lightweight workflow.</p></div></article>
-          </div>
-        </section>`;
-    case 'about':
-      return `
-        <section class="help-topic product-about" aria-labelledby="help-topic-title">
-          <div class="product-about-hero" aria-hidden="true"><img src="${brandIconUrl}" alt="" /></div>
-          <div class="product-about-identity">
-            <h2 class="product-about-name" id="help-topic-title">7TXT</h2>
-            <p class="product-about-credit">Text and Markdown editor by Orhan Gökçöl</p>
-            <button type="button" class="product-about-version" data-action="copy-version" title="Copy version and platform">Version ${APP_VERSION} · Copy</button>
-          </div>
-          <div class="product-about-actions">
-            <button type="button" data-action="help-whats-new">What’s New</button>
-            <button type="button" data-action="help-keyboard-shortcuts">Keyboard Shortcuts</button>
-            <button type="button" data-action="check-updates">Check for Updates…</button>
-          </div>
-          <div class="product-about-support">
-            <p>If you find 7TXT useful, consider starring the project.</p>
-            <div class="product-about-actions">
-              <button type="button" data-action="star-github">Star on GitHub</button>
-              <button type="button" data-action="rate-store" hidden></button>
-            </div>
-          </div>
-          <p class="product-about-description">MIT · Built with Tauri, TypeScript, and PDF.js</p>
-        </section>`;
-    case 'getting-started':
-    default:
-      return `
-        <section class="help-topic" aria-labelledby="help-topic-title">
-          <p class="help-eyebrow">WELCOME TO 7TXT</p>
-          <h2 id="help-topic-title">Start simply</h2>
-          <p class="help-lede">Open a document, make the space yours, and stay with the writing. 7TXT saves locally and preserves your workspace between launches.</p>
-          <ol class="help-steps"><li><span>1</span><div><strong>Open a file or folder</strong><p>Use File → Open, drag files in, or choose a folder for a navigable Files sidebar. Use the star to bookmark folders you revisit.</p></div></li><li><span>2</span><div><strong>Work in tabs</strong><p>Create text or Markdown tabs, drag tabs to reorder them, and use the list button beside the tabs to jump or close several at once.</p></div></li><li><span>3</span><div><strong>Choose the right view</strong><p>Markdown supports Source, Split, and Preview. Choose Edit in Preview to work on the formatted document. PDFs and images open in the viewer.</p></div></li><li><span>4</span><div><strong>Save with confidence</strong><p>Choose an encoding before reopening or saving, and use the local timeline and recovery copies as a safety net while you write.</p></div></li></ol>
-        </section>`;
+function editorSettings() {
+  const panel = document.createElement('div');
+  panel.className = 'info-settings';
+  function choice(label: string, values: readonly (readonly [string, string])[], current: string, change: (value: string) => void) {
+    const field = document.createElement('label');
+    const select = document.createElement('select');
+    for (const [value, name] of values) select.add(new Option(name, value));
+    select.value = current;
+    select.onchange = () => change(select.value);
+    field.append(label, select);
+    panel.append(field);
   }
-}
-
-function renderHelp() {
-  for (const button of app!.querySelectorAll<HTMLButtonElement>('[data-help-section]')) {
-    const selected = button.dataset.helpSection === helpSection;
-    button.classList.toggle('selected', selected);
-    button.setAttribute('aria-current', selected ? 'page' : 'false');
+  choice('Theme', UI_THEMES, uiTheme, setUiTheme);
+  choice('Interface size', UI_SCALES, uiScale, setUiScale);
+  // Keep the toolbar controls as the single source of choices and persistence.
+  for (const original of shell.querySelectorAll<HTMLSelectElement>('.editor-appearance-menu select')) {
+    choice(original.getAttribute('aria-label')!, Array.from(original.options, o => [o.value, o.text] as const), original.value, value => {
+      original.value = value;
+      original.dispatchEvent(new Event('change'));
+    });
   }
-  helpContent.innerHTML = helpMarkup(helpSection);
-  const storeButton = helpContent.querySelector<HTMLButtonElement>('[data-action="rate-store"]');
-  if (storeButton) {
-    void readAboutInfo().then(info => {
-      aboutInfo = info;
-      if (info?.reviewLabel) {
-        storeButton.textContent = info.reviewLabel;
-        storeButton.hidden = false;
-        const invitation = storeButton.closest('.product-about-support')?.querySelector('p');
-        if (invitation) invitation.textContent = 'If you find 7TXT useful, a star or review is appreciated.';
-      }
-    }).catch(() => {});
-  }
-}
-
-function openHelp(section: HelpSection = 'getting-started') {
-  closeTransientMenus();
-  commandPalette.hidden = true;
-  quickSwitcher.hidden = true;
-  timelinePanel.hidden = true;
-  helpSection = section;
-  renderHelp();
-  helpPanel.hidden = false;
-  window.requestAnimationFrame(() => helpPanel.querySelector<HTMLButtonElement>('[data-action="close-help"]')?.focus());
-}
-
-function closeHelp() {
-  helpPanel.hidden = true;
-  focusActiveEditor();
+  return panel;
 }
 
 function restoreTimelineSnapshot(snapshot: TimelineSnapshot) {
@@ -2509,7 +2413,6 @@ function openRecentFiles() {
     commandPalette.hidden = true;
     quickSwitcher.hidden = true;
     timelinePanel.hidden = true;
-    helpPanel.hidden = true;
     recentFilesPanel.hidden = false;
     recentFilesInertSiblings = Array.from(shell.children)
       .filter((element): element is HTMLElement => element instanceof HTMLElement && element !== recentFilesPanel && element !== toast)
@@ -3823,11 +3726,8 @@ type PaletteCommand = { label: string; hint: string; run: () => void };
 
 function paletteCommands(): PaletteCommand[] {
   return [
-    { label: 'Help: Getting started', hint: '', run: () => openHelp('getting-started') },
-    { label: 'Help: Keyboard shortcuts', hint: '', run: () => openHelp('shortcuts') },
-    { label: `What's new in 7TXT ${APP_VERSION}`, hint: '', run: () => openHelp('whats-new') },
-    { label: 'About 7TXT', hint: '', run: () => openHelp('about') },
-    { label: 'Check for Updates…', hint: '', run: openUpdates },
+    ...updateChecker.commands().map(({ label, id }) => ({ label, hint: '', run: () => updateChecker.show(id) })),
+    { label: 'Settings…', hint: primaryModifier === 'Meta' ? '⌘,' : 'Ctrl+,', run: () => updateChecker.show('settings') },
     { label: 'New text file', hint: '⌘N', run: () => createDocument() },
     { label: 'New Markdown file', hint: '⇧⌘N', run: () => createDocument(true) },
     { label: 'Ask AI with Codex', hint: '', run: openAskAi },
@@ -3866,9 +3766,14 @@ function paletteCommands(): PaletteCommand[] {
   ];
 }
 
+function matchingCommands() {
+  const normalize = (text: string) => text.toLocaleLowerCase().replace(/['’]/g, '');
+  const query = normalize(commandPaletteInput.value.trim());
+  return paletteCommands().filter(command => normalize(command.label).includes(query));
+}
+
 function renderCommandPalette() {
-  const query = commandPaletteInput.value.trim().toLocaleLowerCase();
-  const commands = paletteCommands().filter((command) => command.label.toLocaleLowerCase().includes(query));
+  const commands = matchingCommands();
   commandSelection = Math.max(0, Math.min(commandSelection, Math.max(0, commands.length - 1)));
   commandList.replaceChildren();
   if (!commands.length) { commandList.append(makeEmpty('No matching commands.')); return; }
@@ -3882,6 +3787,8 @@ function renderCommandPalette() {
 }
 
 function openCommandPalette() {
+  if (!commandPalette.hidden) return;
+  restorePaletteFocus = rememberFocus(focusActiveEditor);
   commandPalette.hidden = false;
   commandSelection = 0;
   commandPaletteInput.value = '';
@@ -3890,8 +3797,10 @@ function openCommandPalette() {
 }
 
 function closeCommandPalette() {
+  if (commandPalette.hidden) return;
   commandPalette.hidden = true;
-  focusActiveEditor();
+  restorePaletteFocus?.();
+  restorePaletteFocus = undefined;
 }
 
 async function captureFingerprint(path: string) {
@@ -4039,19 +3948,23 @@ async function ignoreExternalChange() {
   } finally { manualSaveInFlight.delete(source.id); }
 }
 
-function openUpdates() {
-  closeTransientMenus(); closeCommandPalette(); helpPanel.hidden = true; quickSwitcher.hidden = true; timelinePanel.hidden = true;
-  updateChecker.show();
-}
-
 function handleAction(action?: string) {
-  if (!recoveryReady || shell.inert || isCloseConfirmationOpen() || isAskAiOpen() || isUpdatesOpen()) return;
+  if (!recoveryReady || shell.inert || isCloseConfirmationOpen() || isAskAiOpen()) return;
+  const id = action === 'help-about' ? 'about' : action === 'help-whats-new' ? 'whats-new'
+    : action === 'help-keyboard-shortcuts' ? 'help-shortcuts' : action;
+  const page = id === 'settings' ? id : updateChecker.commands().find(item => item.id === id)?.id;
+  if (page) {
+    closeTransientMenus();
+    closeCommandPalette();
+    updateChecker.show(page);
+    return;
+  }
+  if (isUpdatesOpen()) return;
   const recentPath = recentMenuEntryId(action || '');
   if (recentPath !== null) { openRecentPath(recentPath); return; }
   if (!recentFilesPanel.hidden && action !== 'open-recents' && action !== 'close-recents' && action !== 'clear-recents') closeRecentFiles();
   switch (action) {
     case 'ask-ai': openAskAi(); break;
-    case 'check-updates': openUpdates(); break;
     case 'new':
     case 'new-text': createDocument(); break;
     case 'new-markdown': createDocument(true); break;
@@ -4088,20 +4001,6 @@ function handleAction(action?: string) {
     case 'replace-all': replaceAll(); break;
     case 'close-find': closeFind(); break;
     case 'command-palette': openCommandPalette(); break;
-    case 'help-getting-started': openHelp('getting-started'); break;
-    case 'help-keyboard-shortcuts': openHelp('shortcuts'); break;
-    case 'help-whats-new': openHelp('whats-new'); break;
-    case 'help-about': openHelp('about'); break;
-    case 'copy-version':
-      void navigator.clipboard.writeText(aboutVersion('7TXT', APP_VERSION, aboutInfo))
-        .then(() => showToast('Version copied.', 'success'), () => showToast('Could not copy the version.', 'error'));
-      break;
-    case 'star-github':
-    case 'rate-store':
-      void openAboutFeedback(action === 'star-github' ? 'github' : 'review')
-        .catch(error => showToast(errorMessage(error), 'error'));
-      break;
-    case 'close-help': closeHelp(); break;
     case 'quick-switch': openQuickSwitcher(); break;
     case 'toggle-open-tabs': toggleOpenTabsMenu(); break;
     case 'close-quick-switch': closeQuickSwitcher(); break;
@@ -4159,12 +4058,6 @@ window.addEventListener('pointercancel', finishTabDrag);
 
 app.addEventListener('click', (event) => {
   if (!(event.target instanceof Element)) return;
-  const helpSectionButton = event.target.closest<HTMLButtonElement>('[data-help-section]');
-  if (isHelpSection(helpSectionButton?.dataset.helpSection)) {
-    helpSection = helpSectionButton.dataset.helpSection;
-    renderHelp();
-    return;
-  }
   const themeChoice = event.target.closest<HTMLButtonElement>('[data-theme-choice]');
   if (themeChoice?.dataset.themeChoice) {
     setUiTheme(themeChoice.dataset.themeChoice);
@@ -4339,7 +4232,7 @@ findInput.addEventListener('keydown', (event) => { if (event.key === 'Enter') { 
 replaceInput.addEventListener('keydown', (event) => { if (event.key === 'Enter') { event.preventDefault(); event.shiftKey ? replaceAll() : replaceOne(); } });
 commandPaletteInput.addEventListener('input', () => { commandSelection = 0; renderCommandPalette(); });
 commandPaletteInput.addEventListener('keydown', (event) => {
-  const commands = paletteCommands().filter((command) => command.label.toLocaleLowerCase().includes(commandPaletteInput.value.trim().toLocaleLowerCase()));
+  const commands = matchingCommands();
   if (event.key === 'Escape') { event.preventDefault(); closeCommandPalette(); }
   else if (event.key === 'ArrowDown') { event.preventDefault(); commandSelection = Math.min(commands.length - 1, commandSelection + 1); renderCommandPalette(); }
   else if (event.key === 'ArrowUp') { event.preventDefault(); commandSelection = Math.max(0, commandSelection - 1); renderCommandPalette(); }
@@ -4355,7 +4248,6 @@ quickSwitchInput.addEventListener('keydown', (event) => {
 });
 quickSwitcher.addEventListener('pointerdown', (event) => { if (event.target === quickSwitcher) closeQuickSwitcher(); });
 timelinePanel.addEventListener('pointerdown', (event) => { if (event.target === timelinePanel) closeTimeline(); });
-helpPanel.addEventListener('pointerdown', (event) => { if (event.target === helpPanel) closeHelp(); });
 recentFilesPanel.addEventListener('pointerdown', (event) => { if (event.target === recentFilesPanel) closeRecentFiles(); });
 
 window.addEventListener('keydown', (event) => {
@@ -4370,7 +4262,6 @@ window.addEventListener('keydown', (event) => {
     }
     return;
   }
-  if (event.key === 'Escape' && !helpPanel.hidden) { event.preventDefault(); closeHelp(); return; }
   if (event.key === 'Escape' && !quickSwitcher.hidden) { event.preventDefault(); closeQuickSwitcher(); return; }
   if (event.key === 'Escape' && !timelinePanel.hidden) { event.preventDefault(); closeTimeline(); return; }
   if (event.key === 'Escape') {
@@ -4387,7 +4278,8 @@ window.addEventListener('keydown', (event) => {
   const primary = event.metaKey || event.ctrlKey;
   if (!primary) return;
   const key = event.key.toLowerCase();
-  if (key === 's') { event.preventDefault(); void (event.shiftKey ? saveAs() : save()); }
+  if (key === ',') { event.preventDefault(); handleAction('settings'); }
+  else if (key === 's') { event.preventDefault(); void (event.shiftKey ? saveAs() : save()); }
   else if (key === 'o' && event.shiftKey) { event.preventDefault(); void selectProjectFolder(); }
   else if (key === 'o') { event.preventDefault(); void openFile(); }
   else if (key === 'n') { event.preventDefault(); createDocument(event.shiftKey); }

@@ -26,7 +26,7 @@ use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
 use rfd::FileDialog;
 use serde::Serialize;
 use tauri::{
-    menu::{MenuBuilder, MenuItemBuilder, PredefinedMenuItem, SubmenuBuilder},
+    menu::{MenuBuilder, MenuItemBuilder, SubmenuBuilder},
     AppHandle, Emitter, Manager, RunEvent, Runtime, State,
 };
 
@@ -836,21 +836,9 @@ fn item<R: Runtime>(
 }
 
 fn menu<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<tauri::menu::Menu<R>> {
-    #[cfg(target_os = "macos")]
-    let application = SubmenuBuilder::new(app, "7TXT")
-        .item(&PredefinedMenuItem::hide(app, Some("Hide 7TXT"))?)
-        .item(&PredefinedMenuItem::hide_others(app, Some("Hide Others"))?)
-        .item(&PredefinedMenuItem::show_all(app, Some("Show All"))?)
-        .separator()
-        .item(&PredefinedMenuItem::about(app, Some("About 7TXT"), None)?)
-        .item(&item(app, "check-updates", "Check for Updates…", None)?)
-        .build()?;
-    #[cfg(not(target_os = "macos"))]
-    let application = SubmenuBuilder::new(app, "7TXT")
-        .item(&item(app, "help-about", "About 7TXT", None)?)
-        .item(&item(app, "check-updates", "Check for Updates…", None)?)
-        .item(&PredefinedMenuItem::quit(app, Some("Quit 7TXT"))?)
-        .build()?;
+    let product = crate::updates::Product::SevenTxt;
+    let application = crate::updates::menu::application(app, product)?;
+    let help = crate::updates::menu::help(app, product)?;
     let file = SubmenuBuilder::new(app, "File")
         .item(&item(
             app,
@@ -886,8 +874,6 @@ fn menu<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<tauri::menu::Menu<R>> {
         .item(&item(app, "export-pdf", "Export PDF…", None)?)
         .separator()
         .item(&item(app, "close", "Close Document", Some("CmdOrCtrl+W"))?)
-        .separator()
-        .item(&PredefinedMenuItem::quit(app, Some("Quit 7TXT"))?)
         .build()?;
     let edit = SubmenuBuilder::new(app, "Edit")
         .item(&item(app, "undo", "Undo", Some("CmdOrCtrl+Z"))?)
@@ -964,19 +950,6 @@ fn menu<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<tauri::menu::Menu<R>> {
         .item(&item(app, "ask-ai", "Ask AI with Codex…", None)?)
         .item(&item(app, "writing-goal", "Set Writing Goal…", None)?)
         .item(&item(app, "zen", "Zen Mode", None)?)
-        .build()?;
-    let help = SubmenuBuilder::new(app, "Help")
-        .item(&item(app, "help-getting-started", "Getting Started", None)?)
-        .item(&item(
-            app,
-            "help-keyboard-shortcuts",
-            "Keyboard Shortcuts",
-            None,
-        )?)
-        .item(&item(app, "help-whats-new", concat!("What’s New in ", env!("CARGO_PKG_VERSION")), None)?)
-        .separator()
-        .item(&item(app, "help-about", "About 7TXT", None)?)
-        .item(&item(app, "check-updates", "Check for Updates…", None)?)
         .build()?;
     MenuBuilder::new(app)
         .item(&application)

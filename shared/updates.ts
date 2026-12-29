@@ -1,13 +1,20 @@
+import { rememberFocus } from './editorFocus';
+import { button, element, informationCommands, renderInformation, updateLabel, type InformationPage, type Product } from './about';
 import { normalizeUpdatePreferences, updateCheckDue, updateNoticeId, type UpdateInfo, type UpdatePreferences, type UpdateReport, type UpdatesApi } from './updateState';
 import './updates.css';
 
-type Options = { appName: '7TXT' | 'Yedit'; installedVersion: string; releaseNotes: string; canNotify?: () => boolean };
+type Options = Product & {
+  canNotify: () => boolean;
+  restoreFocus: () => void;
+  onUpdateLabel?: (label: string | null) => void;
+};
+
 let activeDialog: HTMLDialogElement | null = null;
 export function isUpdatesOpen() { return activeDialog?.open === true; }
 
-/** One controller per editor window. Only its explicit opt-in can start background checks. */
+/** One modal per window. Opening the guide or release notes never initiates a check. */
 export function createUpdateController(api: UpdatesApi, options: Options) {
-  const key = `${options.appName.toLowerCase()}:updates:v1`;
+  const key = options.appName.toLowerCase() + ':updates:v1';
   let preferences = normalizeUpdatePreferences(null);
   let preferenceError = '';
   let info: UpdateInfo | null = null;
@@ -17,14 +24,17 @@ export function createUpdateController(api: UpdatesApi, options: Options) {
   let checkedAt: number | null = null;
   let checking: Promise<void> | null = null;
   let dialog: HTMLDialogElement | null = null;
+  let page: InformationPage | null = null;
   let notice: HTMLElement | null = null;
   let interval: ReturnType<typeof setInterval> | null = null;
   let disposed = false;
-  let started = false;
   let lastInteraction = Date.now();
   let deferredNotice = false;
-  let previousFocus: HTMLElement | null = null;
-  const message = (cause: unknown) => cause instanceof Error ? cause.message : String(cause);
+  let restoreFocus: (() => void) | undefined;
+  const shell = () => document.querySelector<HTMLElement>('.app-shell') ?? document.body;
+  const message = (cause: unknown) => cause instanceof Error ? cause.message : String(cause || 'Please try again.');
+  const commands = () => informationCommands(options.appName, updateLabel(info, api.native));
+  const supported = () => info?.channel === 'github' || info?.channel === 'store';
 
   function loadPreferences() {
     try { preferences = normalizeUpdatePreferences(JSON.parse(localStorage.getItem(key) || '{}')); }
@@ -34,134 +44,192 @@ export function createUpdateController(api: UpdatesApi, options: Options) {
     try { localStorage.setItem(key, JSON.stringify(next)); preferences = next; preferenceError = ''; return true; }
     catch { preferenceError = 'Update preferences could not be saved. Automatic checks are off.'; preferences = { ...preferences, automatic: false }; return false; }
   }
-  async function loadInfo() {
-    if (!api.native || disposed) return;
-    if (!infoRequest) infoRequest = api.info().then((value) => { if (!disposed) info = value; })
-      .catch((cause) => { if (!disposed) error = message(cause); })
-      .finally(() => { infoRequest = null; render(); });
-    await infoRequest;
+  function loadInfo() {
+    if (!api.native || disposed || info) return;
+    if (!infoRequest) infoRequest = api.info().then((value) => {
+      if (disposed) return;
+      if (value?.appName !== options.appName) throw new Error('Could not identify this installation.');
+      info = value;
+      options.onUpdateLabel?.(updateLabel(info, true));
+      if (page === 'about' || page === 'whats-new' || page === 'check-updates') render();
+    }).catch((cause) => { if (!disposed) error = message(cause); })
+      .finally(() => { infoRequest = null; });
+    return infoRequest;
   }
-  const control = <T extends HTMLElement>(selector: string) => dialog!.querySelector<T>(selector)!;
-  const supported = () => api.native && info?.channel !== 'unsupported' && info?.channel !== 'sideloaded';
+
+  async function open(destination: 'releases' | 'download' | 'support' | 'feedback') {
+    const failure = dialog?.querySelector<HTMLElement>('.info-link-error');
+    if (failure) failure.textContent = '';
+    try {
+      if (destination === 'feedback' || destination === 'support') await api.support(destination);
+      else await api.open(destination);
+    } catch (cause) {
+      if (disposed) return;
+      if (!dialog) show('about');
+      const alert = dialog?.querySelector<HTMLElement>('.info-link-error');
+      if (alert) { alert.textContent = message(cause); alert.scrollIntoView({ block: 'nearest' }); }
+    }
+  }
+
+  function updateControls(content: HTMLElement) {
+    const status = element('section', 'editor-update-card');
+    const headline = element('h3', 'editor-update-state');
+    headline.setAttribute('role', 'status');
+    const detail = element('p', 'editor-update-error');
+    detail.setAttribute('role', 'alert');
+    const notes = element('p', 'editor-update-notes');
+    const download = button('Download ' + options.appName + ' update', () => void open('download'), 'editor-update-download');
+    status.append(headline, detail, notes, download, element('small', 'editor-update-last-check'));
+    content.append(status);
+    if (supported()) {
+      const option = element('label', 'editor-update-option');
+      const input = element('input', 'editor-update-automatic');
+      input.type = 'checkbox';
+      input.onchange = () => {
+        savePreferences({ ...preferences, automatic: input.checked });
+        refreshStatus();
+      };
+      option.append(input, 'Check automatically once a day');
+      content.append(option, element('p', 'info-muted', info?.channel === 'store'
+        ? 'Checks use Microsoft Store services. Windows manages installation. Your files and paths stay on this device.'
+        : 'Checks use public GitHub releases. Your files and paths stay on this device. Downloads open in your browser.'),
+        element('p', 'editor-update-preference-error'));
+    }
+    const actions = element('div', 'editor-update-actions');
+    if (supported() || !info) actions.append(button('Check again', () => void check(false), 'editor-update-check'));
+    if (info?.releasesUrl) actions.append(button(info.channel === 'github' ? 'Browse GitHub releases'
+      : info.channel === 'macStore' ? 'Open Mac App Store' : 'Open Microsoft Store', () => void open('releases')));
+    content.append(actions);
+  }
+  function refreshStatus() {
+    if (page !== 'check-updates' || !dialog) return;
+    const control = <T extends HTMLElement>(selector: string) => dialog!.querySelector<T>(selector)!;
+    const available = report?.available;
+    const status = control('.editor-update-state');
+    const sideloaded = info?.channel === 'sideloaded';
+    status.dataset.state = checking ? 'checking' : error || sideloaded ? 'error' : available ? 'available' : report ? 'current' : 'idle';
+    status.textContent = checking ? 'Checking for updates…' : error || sideloaded ? 'Unable to check for updates'
+      : available ? available.title : report ? info?.channel === 'store' ? 'Microsoft Store has no update for this installation.' : 'You’re up to date.'
+      : info?.channel === 'macStore' ? 'Updates are managed by the App Store.' : 'Check whenever you’re ready.';
+    control('.editor-update-error').textContent = sideloaded ? 'This package is not eligible for Store updates. Open Microsoft Store to get the supported edition.' : error;
+    control('.editor-update-notes').textContent = available?.notes ?? '';
+    control('.editor-update-last-check').textContent = checkedAt ? 'Last checked ' + new Date(checkedAt).toLocaleString() : '';
+    control('.editor-update-download').hidden = !available || info?.channel !== 'github';
+    const retry = control<HTMLButtonElement>('.editor-update-check');
+    if (retry) { retry.disabled = !!checking; retry.textContent = error ? 'Retry' : 'Check again'; }
+    const automatic = control<HTMLInputElement>('.editor-update-automatic');
+    if (automatic) {
+      automatic.checked = preferences.automatic;
+      control('.editor-update-preference-error').textContent = preferenceError;
+    }
+  }
 
   function render() {
-    if (disposed || !dialog) return;
-    const store = info?.channel === 'store' || info?.channel === 'sideloaded';
-    const available = !error && report?.available;
-    control('.editor-update-version').textContent = `Installed version ${info?.installedVersion ?? options.installedVersion}`;
-    control('.editor-update-channel').textContent = !api.native ? 'Available in the desktop app' : store ? 'Updates from Microsoft Store' : 'Updates from GitHub';
-    control('.editor-update-state').textContent = checking ? 'Checking for updates…' : error ? "Couldn't check for updates" : available ? available.title : report
-      ? store ? 'Microsoft Store has no update available for this installation.' : "You're up to date with the latest stable release for this app." : 'Check whenever you’re ready.';
-    control('.editor-update-state').setAttribute('data-state', error ? 'error' : available ? 'available' : 'current');
-    control('.editor-update-error').textContent = error;
-    control('.editor-update-notes').textContent = available ? available.notes : '';
-    control<HTMLElement>('.editor-update-notes').hidden = !available;
-    const download = control<HTMLButtonElement>('.editor-update-download');
-    download.hidden = !available;
-    download.disabled = Boolean(checking);
-    download.textContent = store ? 'Open Microsoft Store' : `Download ${info?.appName ?? options.appName} update`;
-    control<HTMLButtonElement>('.editor-update-browse').textContent = store ? 'Open Microsoft Store' : 'Browse GitHub releases';
-    control<HTMLButtonElement>('.editor-update-browse').disabled = !api.native;
-    control<HTMLButtonElement>('.editor-update-check').disabled = Boolean(checking) || !supported();
-    control('.editor-update-privacy').textContent = store ? 'Checks use Microsoft Store services. Your documents stay on this device. Windows manages Store updates.'
-      : 'Checks contact GitHub for public release information. Your documents and file paths are not sent. Downloads open in your browser.';
-    control<HTMLInputElement>('.editor-update-automatic').checked = preferences.automatic;
-    control<HTMLInputElement>('.editor-update-automatic').disabled = !supported();
-    control('.editor-update-preference-error').textContent = preferenceError;
-    control('.editor-update-last-check').textContent = checkedAt ? `Last checked ${new Date(checkedAt).toLocaleString()}` : '';
+    if (!dialog || !page) return;
+    const content = renderInformation(dialog, page, options, info, api.native, { show, close, open });
+    if (page === 'check-updates') { updateControls(content); refreshStatus(); }
+    if (dialog.open) dialog.querySelector<HTMLElement>('.info-x')?.focus({ preventScroll: true });
   }
-
-  async function open(destination: 'releases' | 'download') {
-    try { await api.open(destination); }
-    catch (cause) { if (!disposed) { error = message(cause); render(); } }
+  function close() {
+    if (!dialog) return;
+    const closed = dialog;
+    dialog = activeDialog = page = null;
+    closed.close();
+    closed.remove();
+    if (!disposed) restoreFocus?.();
+    restoreFocus = undefined;
   }
-
-  function close() { dialog?.close(); }
-  function show() {
-    if (disposed) return;
-    if (dialog) { dialog.focus(); return; }
-    if (activeDialog) { activeDialog.focus(); return; }
-    previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    dialog = document.createElement('dialog'); activeDialog = dialog;
-    dialog.className = 'editor-updates';
-    dialog.setAttribute('aria-labelledby', 'editor-update-title');
-    const shell = document.querySelector<HTMLElement>('.app-shell');
-    const theme = shell?.dataset.theme;
-    dialog.dataset.theme = theme === 'system' ? (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light') : theme ?? 'light';
-    // Only static markup uses HTML. All remote notes/status/version text uses textContent.
-    dialog.innerHTML = `<header><div><small>APP UPDATES</small><h2 id="editor-update-title"></h2><p class="editor-update-version"></p></div><button class="editor-update-close" aria-label="Close updates" autofocus>×</button></header>
-      <div class="editor-update-body"><section class="editor-update-card"><p class="editor-update-channel"></p><h3 class="editor-update-state" role="status" aria-live="polite"></h3><p class="editor-update-error" role="alert"></p><pre class="editor-update-notes" hidden></pre><p class="editor-update-last-check"></p><button class="editor-update-download" hidden>Download update</button></section>
-      <label class="editor-update-option"><input type="checkbox" class="editor-update-automatic">Check automatically once a day</label><p class="editor-update-privacy"></p><p class="editor-update-preference-error" role="alert"></p><button class="editor-update-browse">Browse releases</button>
-      <details class="editor-update-local-notes"><summary>What’s new in this installed version</summary><p></p></details></div>
-      <footer><button class="editor-update-check">Check for Updates</button><button class="editor-update-done">Done</button></footer>`;
-    control('#editor-update-title').textContent = `${options.appName} updates`;
-    control('.editor-update-local-notes p').textContent = options.releaseNotes;
-    control('.editor-update-close').addEventListener('click', close);
-    control('.editor-update-done').addEventListener('click', close);
-    control('.editor-update-check').addEventListener('click', () => { void check(false); });
-    control('.editor-update-browse').addEventListener('click', () => { void open('releases'); });
-    control('.editor-update-download').addEventListener('click', () => { void open('download'); });
-    control<HTMLInputElement>('.editor-update-automatic').addEventListener('change', (event) => {
-      savePreferences({ ...preferences, automatic: (event.target as HTMLInputElement).checked }); render();
-    });
-    dialog.addEventListener('keydown', (event) => { event.stopPropagation(); });
-    dialog.addEventListener('close', () => {
-      const closed = dialog;
-      if (activeDialog === closed) activeDialog = null;
-      dialog = null; closed?.remove();
-      if (report?.available) savePreferences({ ...preferences, dismissedRelease: report.available.id });
-      notice?.remove(); notice = null; deferredNotice = false;
-      if (previousFocus?.isConnected) previousFocus.focus();
-    });
-    document.body.append(dialog); render(); dialog.showModal();
-    void check(false);
+  function handleKeys(event: KeyboardEvent) {
+    event.stopPropagation();
+    if (event.key === 'Escape') { event.preventDefault(); close(); return; }
+    if (event.key !== 'Tab' || !dialog) return;
+    const controls = Array.from(dialog.querySelectorAll<HTMLElement>('button:not(:disabled),summary,input,select'))
+      .filter(node => node.getClientRects().length);
+    const first = controls[0], last = controls.at(-1);
+    if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last?.focus(); }
+    else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first?.focus(); }
+  }
+  function show(next: InformationPage, fromNotice = false) {
+    if (page === next || disposed || (!dialog && (activeDialog || !options.canNotify() || document.querySelector('dialog[open]')))) return;
+    if (next === 'check-updates') {
+      if (!updateLabel(info, api.native)) return;
+      if (info?.channel === 'macStore') { void open('releases'); return; }
+      clearNotice();
+    }
+    if (!dialog) {
+      restoreFocus = rememberFocus(options.restoreFocus);
+      dialog = activeDialog = element('dialog', 'editor-info');
+      dialog.setAttribute('aria-labelledby', 'info-heading');
+      dialog.addEventListener('keydown', handleKeys);
+      dialog.oncancel = (event) => { event.preventDefault(); close(); };
+      shell().append(dialog);
+    }
+    page = next;
+    render();
+    if (!dialog.open) dialog.showModal();
+    if (page === 'check-updates' && !fromNotice) void check(false);
   }
 
   async function check(background: boolean) {
-    if (checking || disposed || !api.native) return checking;
-    if (background) { loadPreferences(); if (!updateCheckDue(preferences, Date.now())) return; }
+    if (checking || disposed || !api.native || (info && !supported())) return checking;
+    loadPreferences();
+    if (background && !updateCheckDue(preferences, Date.now())) return;
+    // Reserve the attempt before any asynchronous work, including metadata failures.
+    if (!savePreferences({ ...preferences, lastAttempt: Date.now() }) && background) return;
+    error = ''; report = null; checkedAt = null;
+    clearNotice();
     checking = (async () => {
       await loadInfo();
+      if (disposed || !supported()) return;
+      const result = await api.check();
       if (disposed) return;
-      if (info?.channel === 'sideloaded') { error = 'This package wasn’t signed by Microsoft Store. Open the Store to install its supported edition.'; return; }
-      if (!supported()) return;
-      // A failed attempt is throttled too; failures never claim the app is current.
-      savePreferences({ ...preferences, lastAttempt: Date.now() });
-      if (background && !preferences.automatic) return;
-      error = ''; report = null; render();
-      try {
-        const result = await api.check();
-        if (!disposed) { report = result; info = result.info; checkedAt = Date.now(); deferredNotice = background && Boolean(updateNoticeId(report, preferences)); }
-      } catch (cause) { if (!disposed) { error = message(cause); checkedAt = null; } }
-    })().finally(() => { checking = null; render(); });
-    render(); return checking;
+      if (result?.info?.appName !== options.appName || result.info.channel !== info?.channel ||
+        (result.available !== null && !result.available?.id)) throw new Error('The update service returned an invalid response.');
+      report = result;
+      checkedAt = Date.now();
+      deferredNotice = (background || page !== 'check-updates') && !!updateNoticeId(report, preferences);
+    })().catch(cause => { if (!disposed) error = message(cause); })
+      .finally(() => { checking = null; refreshStatus(); });
+    refreshStatus();
+    return checking;
   }
 
+  function clearNotice() {
+    notice?.remove(); notice = null; deferredNotice = false;
+  }
   function interact() { lastInteraction = Date.now(); }
   function preferencesChanged(event: StorageEvent) {
-    if (event.key === key) { loadPreferences(); render(); }
+    if (event.key !== key && event.key !== null) return;
+    loadPreferences();
+    if (!updateNoticeId(report, preferences)) clearNotice();
+    refreshStatus();
   }
   function tick() {
     if (disposed || document.hidden || !document.hasFocus()) return;
-    if (!checking && !dialog && updateCheckDue(preferences, Date.now())) void check(true);
-    if (!deferredNotice || notice || dialog || activeDialog || Date.now() - lastInteraction < 1800 || options.canNotify?.() === false
-      || document.querySelector('dialog[open], .modal-backdrop')) return;
-    notice = document.createElement('aside'); notice.className = 'editor-update-notice'; notice.setAttribute('aria-label', 'App update available');
-    const label = document.createElement('span'); label.textContent = `A ${options.appName} update is available.`;
-    const view = document.createElement('button'); view.textContent = 'View update'; view.addEventListener('click', show);
-    const dismiss = document.createElement('button'); dismiss.textContent = 'Later'; dismiss.addEventListener('click', () => {
+    const busy = activeDialog || !options.canNotify() || document.querySelector('dialog[open], .modal-backdrop, .overlay-panel:not([hidden])');
+    if (notice) notice.hidden = !!busy;
+    if (busy || Date.now() - lastInteraction < 1800) return;
+    if (!checking && supported() && updateCheckDue(preferences, Date.now())) void check(true);
+    if (!deferredNotice || notice) return;
+    notice = element('aside', 'editor-update-notice');
+    notice.setAttribute('aria-label', 'App update available');
+    const view = button(options.appName + ' update available', () => show('check-updates', true));
+    const dismiss = button('×', () => {
       if (report?.available) savePreferences({ ...preferences, dismissedRelease: report.available.id });
-      deferredNotice = false; notice?.remove(); notice = null;
+      clearNotice();
     });
-    notice.append(label, view, dismiss); document.body.append(notice);
+    dismiss.setAttribute('aria-label', 'Dismiss this update');
+    notice.append(view, dismiss);
+    shell().append(notice);
   }
   return {
-    show,
+    commands, show, close,
     start() {
-      if (started || disposed) return; started = true; loadPreferences();
-      // Reading local version/channel metadata makes no request to an update service.
+      if (interval || disposed) return;
+      loadPreferences();
       void loadInfo();
-      document.addEventListener('keydown', interact, { passive: true }); document.addEventListener('pointerdown', interact, { passive: true });
+      document.addEventListener('keydown', interact, { passive: true });
+      document.addEventListener('pointerdown', interact, { passive: true });
       window.addEventListener('storage', preferencesChanged);
       interval = setInterval(tick, 15_000);
     },
@@ -169,7 +237,7 @@ export function createUpdateController(api: UpdatesApi, options: Options) {
       disposed = true; if (interval) clearInterval(interval);
       document.removeEventListener('keydown', interact); document.removeEventListener('pointerdown', interact);
       window.removeEventListener('storage', preferencesChanged);
-      dialog?.close(); notice?.remove();
+      close(); clearNotice();
     },
   };
 }

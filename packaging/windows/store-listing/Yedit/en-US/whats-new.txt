@@ -1,1 +1,1 @@
-Print the full document from File > Print or the Command Palette, including unsaved edits. Markdown prints with formatting. Code and plain text keep their indentation. Ctrl+P still opens Quick Open.
+Find guidance for projects, previews, builds and diagnostics in Help. Read release notes offline and see your configured shortcuts. Settings and the Command Palette now work with no tabs open. About links to Microsoft Store for updates and reviews.

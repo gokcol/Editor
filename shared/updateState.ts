@@ -1,9 +1,10 @@
-export type UpdateChannel = 'github' | 'store' | 'sideloaded' | 'unsupported';
-export type UpdateInfo = { appName: string; installedVersion: string; channel: UpdateChannel; releasesUrl: string };
+export type UpdateChannel = 'github' | 'store' | 'macStore' | 'sideloaded' | 'unsupported';
+export type UpdateInfo = { appName: string; installedVersion: string; channel: UpdateChannel; releasesUrl: string | null; build?: number | null };
 export type AvailableUpdate = { id: string; version: string | null; title: string; notes: string; url: string };
 export type UpdateReport = { info: UpdateInfo; available: AvailableUpdate | null };
 export type UpdatesApi = {
   native: boolean;
+  support: (destination: 'support' | 'feedback') => Promise<void>;
   info: () => Promise<UpdateInfo>;
   check: () => Promise<UpdateReport>;
   open: (destination: 'releases' | 'download') => Promise<void>;
@@ -21,7 +22,7 @@ export function normalizeUpdatePreferences(value: unknown): UpdatePreferences {
 }
 
 export function updateCheckDue(prefs: UpdatePreferences, now: number): boolean {
-  return prefs.automatic && (prefs.lastAttempt === null || now < prefs.lastAttempt || now - prefs.lastAttempt >= UPDATE_INTERVAL);
+  return prefs.automatic && (prefs.lastAttempt === null || now - prefs.lastAttempt >= UPDATE_INTERVAL);
 }
 
 export function updateNoticeId(report: UpdateReport | null, prefs: UpdatePreferences): string | null {
@@ -30,5 +31,5 @@ export function updateNoticeId(report: UpdateReport | null, prefs: UpdatePrefere
 
 export function unavailableUpdatesApi(): UpdatesApi {
   const unavailable = async (): Promise<never> => { throw new Error('Update checks are available in the desktop app.'); };
-  return { native: false, info: unavailable, check: unavailable, open: unavailable };
+  return { native: false, support: unavailable, info: unavailable, check: unavailable, open: unavailable };
 }

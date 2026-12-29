@@ -134,11 +134,11 @@ for (const app of apps) {
       const testPackage = process.env.EDITOR_VERIFY_STORE_UPDATES === '1';
       assert.equal(updateInfo.channel, testPackage ? 'sideloaded' : 'github', 'Update channel matches the native installation signature');
       assert.match(updateInfo.installedVersion, testPackage ? /^\d+\.\d+\.\d+\.\d+$/ : /^\d+\.\d+\.\d+$/);
-      if (process.env.EDITOR_VERIFY_UPDATES === '1') {
-        const aboutInfo = await page.evaluate(() => window.__TAURI_INTERNALS__.invoke('app_support_info'));
-        assert.equal(aboutInfo.platform, 'Windows');
-        assert.equal(aboutInfo.reviewLabel, 'Rate in Microsoft Store');
-      }
+      const aboutInfo = await page.evaluate(() => window.__TAURI_INTERNALS__.invoke('app_support_info'));
+      assert.equal(aboutInfo.platform, 'Windows');
+      assert.equal(aboutInfo.reviewLabel, testPackage ? null : 'Star on GitHub');
+      const storeId = app === '7TXT' ? '9PB1F4G8F3WH' : '9P3QNM6NK8L4';
+      assert.equal(updateInfo.releasesUrl, testPackage ? 'https://apps.microsoft.com/detail/' + storeId : 'https://github.com/gokcol/Editor/releases');
     }
     async function text() {
       return app === '7TXT' ? page.locator('textarea.editor:not(.editor-secondary)').inputValue()

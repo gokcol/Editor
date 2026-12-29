@@ -51,13 +51,17 @@ automatically. Stop or close cancels a request. All ordinary editor features
 remain local and work without AI. Install a current Codex CLI or the ChatGPT
 desktop companion, then use Sign in with ChatGPT in Ask AI if needed.
 
-## App updates
+## Help and updates
 
-Starting with version 1.0.2, use **7TXT → Check for Updates…**, **Help → Check for Updates…**, About, or the
-command palette to check for a newer compatible release. Direct Mac and Windows
-downloads use GitHub; Microsoft Store installations use the Store. Optional daily
-checks are off by default. Downloads open in your browser when requested and are
-never installed automatically.
+Open **Help → Help & tutorials** for editing, Markdown, annotations and recovery.
+Choose **Settings…** (⌘, on macOS or Ctrl+, on Windows) to adjust the theme,
+interface size and writing preferences together.
+
+Open the 7TXT menu on macOS or Help on Windows for **About 7TXT**, **What’s New**
+and **Check for Updates…**. These commands are also in the Command Palette.
+Release notes work offline. Direct downloads check GitHub, Microsoft Store
+copies use Microsoft Store, and Apple manages Mac App Store updates.
+Daily checks are optional and start off.
 
 ## Run or build
 

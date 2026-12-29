@@ -1,4 +1,6 @@
-7TXT 1.0.6 / MSIX 1.0.6.0 — Windows 11 x64 desktop application.
+7TXT 1.0.7 / MSIX 1.0.7.0 — Windows 11 x64 desktop application.
+
+Open Help > Help & tutorials, then Keyboard Shortcuts. Use Help > What’s New to read the installed highlights and expand 1.0.6 offline. In About, copy the version and press Escape to return to the editor. A Store-signed copy offers one optional Microsoft Store review link. No rating is required.
 
 No account or subscription is needed. No ads or in-app purchases. Core text editing works offline. The package uses Windows 11's system Evergreen WebView2 runtime.
 
@@ -8,10 +10,10 @@ Launch from Start, open a UTF-8 text file, edit Unicode text, and use Ctrl+S. Re
 
 To check printing, type a line in an unsaved text document and press Ctrl+P. Confirm the new text appears in the print preview, then cancel. Repeat with a long Markdown document and confirm the formatted text spans multiple pages without changing the editing view.
 
-To check Markdown navigation, scroll partway through a longer Markdown file and switch between Source, Split, Preview, and Edit. The active view should stay near the same passage. Open About to view the version, shortcuts, update check, and optional feedback links.
+To check Markdown navigation, scroll partway through a longer Markdown file and switch between Source, Split, Preview, and Edit. The active view should stay near the same passage.
 
 Ask AI and native WebKit PNG/PDF export are macOS-only in this version. For update checks, choose Help > Check for Updates. Store-signed installations check Microsoft Store, and optional daily checks are off by default. Update checks keep documents and file paths on the device.
 
-The upload uses the assigned Partner Center identity and the released 7TXT 1.0.6 Windows executable. Automated checks use a separate disposable package identity.
+The upload uses the assigned Partner Center identity and the released 7TXT 1.0.7 Windows executable. Automated checks use a separate disposable package identity.
 
 Privacy: https://github.com/gokcol/Editor/blob/main/PRIVACY.md

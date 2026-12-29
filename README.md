@@ -47,15 +47,17 @@ Yedit is a local, source-first workbench for diagrams, documents, structured dat
 - Optional Ask AI in both Yedit and 7TXT: send a prompt to the installed Codex companion using ChatGPT sign-in, without an API key. Subscription eligibility and limits apply. Context defaults to none; a captured selection or document is included only when explicitly chosen. Responses are plain, inert text and can be copied or opened as unsaved Markdown drafts. Yedit can also review a response through Prompt Studio. Stop/close cancels the request; there is no automatic document modification or retry. Sessions are ephemeral, run outside projects, and disable command/edit tools, plugins, connectors, hooks, browsing, and host skill discovery. Prompts and chosen context go to OpenAI only on Send. Regular editing, preview, recovery, and manual Prompt Studio remain local and work without AI.
 - Safe Mode blocks native compilers, Python, project tasks, and Git changes until the project is explicitly trusted in Settings.
 
-## App updates
+## Help and updates
 
-Starting with version 1.0.2, both editors include **Check for Updates…** in their app and Help menus, About
-panel, and command palette. Direct macOS and Windows installations check GitHub
-for their own compatible stable release. Microsoft Store installations check the
-Store. **Check automatically once a day** is opt-in and off by default; an available
-update produces a small notice instead of interrupting editing. Downloading and
-installing remain explicit actions. Failed/offline checks never report that the
-app is current.
+Both editors include **Help & tutorials** and **Keyboard Shortcuts** in Help.
+On macOS, open the app menu for About, What’s New, updates and Settings (⌘,).
+On Windows, use Help for release notes, updates and About. You can also search
+the Command Palette. What’s New includes previous releases and works offline.
+
+Direct downloads check GitHub for a compatible stable release. Microsoft Store
+copies check the Store. Daily checks are optional and start off. You can dismiss
+the badge for an available release and keep editing. Only an explicit action
+opens a download or Store page. Apple manages Mac App Store updates.
 
 ## Run locally
 

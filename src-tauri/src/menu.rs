@@ -5,7 +5,7 @@
 
 use crate::state::CoreState;
 use tauri::{
-    menu::{Menu, MenuBuilder, MenuItem, MenuItemBuilder, PredefinedMenuItem, SubmenuBuilder},
+    menu::{Menu, MenuBuilder, MenuItem, MenuItemBuilder, SubmenuBuilder},
     AppHandle, Emitter, Manager, Runtime,
 };
 
@@ -36,15 +36,9 @@ fn source_item<R: Runtime>(
 /// mirrors settings in its own creation palette.  This avoids a stale native
 /// menu while settings are asynchronously loaded at launch.
 pub fn build_menu<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
-    let about = action_item(app, "about", "About Yedit", None)?;
-    let quit = PredefinedMenuItem::quit(app, Some("Quit Yedit"))?;
-    let app_menu = SubmenuBuilder::new(app, "Yedit")
-        .item(&about)
-        .item(&action_item(app, "check-updates", "Check for Updates…", None)?)
-        .separator()
-        .item(&quit)
-        .build()?;
-
+    let product = crate::updates::Product::Yedit;
+    let application = crate::updates::menu::application(app, product)?;
+    let help = crate::updates::menu::help(app, product)?;
     let new_project = action_item(
         app,
         "new-project",
@@ -321,44 +315,10 @@ pub fn build_menu<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
             Some("CmdOrCtrl+Shift+L"),
         )?)
         .item(&action_item(app, "ask-ai", "Ask AI with Codex…", None)?)
-        .item(&action_item(
-            app,
-            "settings",
-            "Settings…",
-            Some("CmdOrCtrl+,"),
-        )?)
-        .build()?;
-
-    // Keep help native to macOS while letting React render the actual guide.
-    // The command ids deliberately match the command palette entries, so the
-    // same overlays also work from a browser build and future platform menus.
-    let help = SubmenuBuilder::new(app, "Help")
-        .item(&action_item(
-            app,
-            "help-getting-started",
-            "Getting Started",
-            None,
-        )?)
-        .item(&action_item(
-            app,
-            "help-shortcuts",
-            "Keyboard Shortcuts",
-            None,
-        )?)
-        .separator()
-        .item(&action_item(
-            app,
-            "whats-new",
-            concat!("What's New in Yedit ", env!("CARGO_PKG_VERSION")),
-            None,
-        )?)
-        .separator()
-        .item(&action_item(app, "help-about", "About Yedit", None)?)
-        .item(&action_item(app, "check-updates", "Check for Updates…", None)?)
         .build()?;
 
     MenuBuilder::new(app)
-        .item(&app_menu)
+        .item(&application)
         .item(&file)
         .item(&edit)
         .item(&json)

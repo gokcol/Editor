@@ -63,9 +63,23 @@ Microsoft's update service and are never offered GitHub installers. Development
 or sideloaded packages link to their Store product without claiming a successful
 Store check. The checker only discovers updates; it does not install them.
 
-For Mac App Store builds, set `SEVENTXT_MAC_APP_STORE_ID` or
-`YEDIT_MAC_APP_STORE_ID` to the corresponding numeric Apple ID from App Store
-Connect before building. About uses that ID for the app’s review button.
+For a Mac App Store build, enable the Cargo feature `mac-app-store` in the
+target editor (Tauri build option `--features mac-app-store`). This selects Apple
+even before an App Store receipt exists. A receipt also selects Apple. Set
+`SEVENTXT_MAC_APP_STORE_ID` for 7TXT or `YEDIT_MAC_APP_STORE_ID` for Yedit to
+the verified numeric ID **only when the listing is public**. Until then the
+Store build hides its listing and rating actions. Direct downloads ignore these
+variables. Apple builds never perform independent release checks.
+
+Before a release, update the current highlights and move the previous highlights
+into history in `7txt/src/information.ts` or `src/information.ts`. Check the
+versions in the product’s package, Tauri and Cargo manifests and the MSIX record
+in `packaging/windows/msix/products.json`. Review `PRIVACY.md`, which is bundled
+in both editors. To check the two interfaces locally after building the web
+targets, run `node scripts/information.browser.mjs --engine webkit` and repeat
+with `--engine chromium`. Use `--playwright-module <path-to-index.mjs>` for a
+separate local Playwright installation. The tests simulate distribution
+channels, use unsaved drafts and never request live updates.
 
 On macOS, `npm run package:mac` and `npm --prefix 7txt run package:mac` use the
 configured Developer ID identity. The GitHub **Release builds** workflow overrides

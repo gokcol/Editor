@@ -3,7 +3,7 @@
 Effective date: 21 November 2026
 
 7TXT and Yedit are desktop editors by Orhan Gökçöl. This policy covers their
-GitHub downloads and Microsoft Store editions.
+GitHub downloads, Microsoft Store editions and Mac App Store editions.
 
 ## Editing on your computer
 
@@ -53,10 +53,17 @@ to the operating system.
 **App updates:** Check for Updates requests public release metadata from GitHub
 for direct-download macOS and Windows installations. It sends a normal network
 request and the app name/version, with no documents, selections or file paths.
-Microsoft Store installations query Microsoft's Store services instead. Optional
+Microsoft Store installations use Microsoft’s Store services to verify the
+product and check for updates. Apple manages Mac App Store updates. Those
+editions make no independent update requests. Where supported, optional
 daily checks are off by default. The preference, last attempt time and dismissed
 release are stored locally. Release downloads open in your browser only when
-you choose Download; the editors do not silently download or install updates.
+you choose Download. The editors never silently download or install updates.
+
+About and What’s New work offline. Choosing Star or Rate opens the project on
+GitHub or the review page for your Store edition. These actions are voluntary.
+The editors do not track clicks or submit ratings. Support opens your email
+app so you can choose what to send.
 
 The Windows editions do not enable the optional Codex companion integration in
 version 1.0.1. On macOS, Ask AI can use an installed Codex companion and your

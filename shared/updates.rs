@@ -10,6 +10,23 @@ use tauri::{AppHandle, Manager, State, WebviewWindow};
 #[path = "updates_windows.rs"]
 mod windows;
 
+#[path = "information_menu.rs"]
+pub(crate) mod menu;
+
+#[cfg(target_os = "macos")]
+fn mac_store_build() -> bool {
+    cfg!(feature = "mac-app-store")
+        || std::env::current_exe()
+            .ok()
+            .and_then(|exe| {
+                exe.parent()?
+                    .parent()
+                    .map(|contents| contents.join("_MASReceipt/receipt"))
+            })
+            .is_some_and(|receipt| receipt.is_file())
+}
+
+const REPOSITORY: &str = "https://github.com/gokcol/Editor";
 const RELEASES: &str = "https://github.com/gokcol/Editor/releases";
 const API: &str = "https://api.github.com/repos/gokcol/Editor/releases?per_page=100";
 
@@ -20,7 +37,10 @@ pub(super) enum Product {
 }
 impl Product {
     fn from_app(app: &AppHandle) -> Result<Self, String> {
-        match app.config().identifier.as_str() {
+        Self::from_identifier(&app.config().identifier)
+    }
+    fn from_identifier(identifier: &str) -> Result<Self, String> {
+        match identifier {
             "com.gokcol.7txt" => Ok(Self::SevenTxt),
             "com.yedit.desktop" => Ok(Self::Yedit),
             _ => Err("This application has no configured update channel.".into()),
@@ -41,28 +61,36 @@ impl Product {
     fn store_url(self) -> String {
         format!("https://apps.microsoft.com/detail/{}", self.store_id())
     }
-    fn review_link(self) -> Option<(&'static str, String)> {
-        #[cfg(target_os = "windows")]
-        return Some((
-            "Rate in Microsoft Store",
-            format!("ms-windows-store://review/?ProductId={}", self.store_id()),
-        ));
-        #[cfg(target_os = "macos")]
-        {
-            let id = match self {
-                Self::SevenTxt => option_env!("SEVENTXT_MAC_APP_STORE_ID"),
-                Self::Yedit => option_env!("YEDIT_MAC_APP_STORE_ID"),
-            }
-            .filter(|id| !id.is_empty() && id.bytes().all(|byte| byte.is_ascii_digit()))?;
-            Some((
-                "Rate in Mac App Store",
-                format!("https://apps.apple.com/app/id{id}?action=write-review"),
-            ))
-        }
-        #[cfg(not(any(target_os = "windows", target_os = "macos")))]
-        None
+    fn apple_url(self) -> Option<String> {
+        let id = match self {
+            Self::SevenTxt => option_env!("SEVENTXT_MAC_APP_STORE_ID"),
+            Self::Yedit => option_env!("YEDIT_MAC_APP_STORE_ID"),
+        }?;
+        apple_listing(id)
     }
-    #[cfg(target_os = "windows")]
+    fn releases(self, channel: Channel) -> Option<String> {
+        match channel {
+            Channel::Github => Some(RELEASES.into()),
+            Channel::Store | Channel::Sideloaded => Some(self.store_url()),
+            Channel::MacStore => self.apple_url(),
+            Channel::Unsupported => None,
+        }
+    }
+    fn feedback(self, channel: Channel) -> Option<(&'static str, String)> {
+        match channel {
+            Channel::Github => Some(("Star on GitHub", REPOSITORY.into())),
+            Channel::Store => Some((
+                "Rate on Microsoft Store",
+                format!("ms-windows-store://review/?ProductId={}", self.store_id()),
+            )),
+            Channel::MacStore => Some((
+                "Rate on the Mac App Store",
+                format!("{}?action=write-review", self.apple_url()?),
+            )),
+            _ => None,
+        }
+    }
+    #[cfg(any(target_os = "windows", test))]
     fn store_identity(self) -> &'static str {
         match self {
             Self::SevenTxt => "OrhanGkl.7TXT",
@@ -70,6 +98,14 @@ impl Product {
         }
     }
 }
+
+fn apple_listing(id: &str) -> Option<String> {
+    (!id.is_empty() && !id.starts_with('0') && id.bytes().all(|b| b.is_ascii_digit()))
+        .then(|| format!("https://apps.apple.com/app/id{id}"))
+}
+
+#[cfg(any(target_os = "windows", test))]
+const STORE_PUBLISHER: &str = "CN=A9F0208B-CC43-472D-AE82-9FE4556DC935";
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -80,7 +116,7 @@ pub struct AboutInfo {
 }
 
 #[tauri::command]
-pub fn app_support_info(app: AppHandle) -> Result<AboutInfo, String> {
+pub async fn app_support_info(app: AppHandle) -> Result<AboutInfo, String> {
     let product = Product::from_app(&app)?;
     Ok(AboutInfo {
         platform: match std::env::consts::OS {
@@ -89,28 +125,48 @@ pub fn app_support_info(app: AppHandle) -> Result<AboutInfo, String> {
             other => other,
         },
         arch: std::env::consts::ARCH,
-        review_label: product.review_link().map(|(label, _)| label),
+        review_label: product
+            .feedback(updates_info(app).await?.channel)
+            .map(|(label, _)| label),
     })
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum SupportDestination {
-    Github,
-    Review,
+    Support,
+    Feedback,
 }
 
 #[tauri::command]
-pub fn app_support_open(app: AppHandle, destination: SupportDestination) -> Result<(), String> {
-    let url = match destination {
-        SupportDestination::Github => "https://github.com/gokcol/Editor".to_owned(),
-        SupportDestination::Review => Product::from_app(&app)?
-            .review_link()
-            .map(|(_, url)| url)
-            .ok_or("The App Store review link is unavailable for this build.")?,
+pub async fn app_support_open(
+    app: AppHandle,
+    destination: SupportDestination,
+) -> Result<(), String> {
+    let product = Product::from_app(&app)?;
+    let (url, fallback) = match destination {
+        SupportDestination::Support => ("mailto:orhan.gokcol@hotmail.com".to_owned(), None),
+        SupportDestination::Feedback => {
+            let info = updates_info(app).await?;
+            let (_, url) = product
+                .feedback(info.channel)
+                .ok_or("Feedback is unavailable for this edition.")?;
+            let fallback = if matches!(info.channel, Channel::Store | Channel::MacStore) {
+                info.releases_url
+            } else {
+                None
+            };
+            (url, fallback)
+        }
     };
-    tauri_plugin_opener::open_url(url, None::<&str>)
-        .map_err(|_| "Could not open the review page.".to_owned())
+    if tauri_plugin_opener::open_url(url, None::<&str>).is_ok() {
+        return Ok(());
+    }
+    if let Some(url) = fallback {
+        return tauri_plugin_opener::open_url(url, None::<&str>)
+            .map_err(|_| "Could not open the Store listing.".to_owned());
+    }
+    Err("Could not open the link.".into())
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -119,6 +175,7 @@ pub fn app_support_open(app: AppHandle, destination: SupportDestination) -> Resu
 pub enum Channel {
     Github,
     Store,
+    MacStore,
     Sideloaded,
     Unsupported,
 }
@@ -129,7 +186,8 @@ pub struct UpdateInfo {
     app_name: String,
     installed_version: String,
     channel: Channel,
-    releases_url: String,
+    releases_url: Option<String>,
+    build: Option<u32>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -163,7 +221,7 @@ impl Drop for CheckGuard {
 }
 
 #[derive(Debug, PartialEq, Eq, PartialOrd, Ord)]
-struct Version([u32; 3]);
+struct Version([u32; 4]);
 impl Version {
     fn parse(value: &str) -> Option<Self> {
         let parts = value
@@ -171,10 +229,10 @@ impl Version {
             .unwrap_or(value)
             .split('.')
             .collect::<Vec<_>>();
-        if parts.len() != 3 {
+        if !(3..=4).contains(&parts.len()) {
             return None;
         }
-        let mut version = [0; 3];
+        let mut version = [0; 4];
         for (index, part) in parts.iter().enumerate() {
             if part.is_empty()
                 || !part.bytes().all(|b| b.is_ascii_digit())
@@ -240,20 +298,42 @@ fn github_report(
     let current = Version::parse(installed).ok_or("This build has an unrecognized version.")?;
     let releases: Vec<Release> = serde_json::from_str(json)
         .map_err(|_| "GitHub returned an unreadable release list. Try again later.")?;
-    let latest = releases.into_iter().filter(|r| !r.draft && !r.prerelease && r.published_at.is_some()).filter_map(|release| {
-        let version = Version::parse(&release.tag_name)?;
-        let number = release.tag_name.trim_start_matches('v');
-        let asset = filenames(product, number, platform, architecture).into_iter().find_map(|name| {
-            let url = format!("{RELEASES}/download/{}/{name}", release.tag_name);
-            release.assets.iter().find(|a| a.name == name && a.state == "uploaded" && a.size > 0 && a.browser_download_url == url)
-        })?;
-        Some((version, Available {
-            id: release.tag_name.clone(), version: Some(number.to_owned()), title: format!("{} {} is available", product.name(), number),
-            notes: release.body.as_deref().unwrap_or("See the release page for details.").chars().take(12_000).collect(),
-            url: asset.browser_download_url.clone(),
-        }))
-    }).max_by(|a, b| a.0.cmp(&b.0)).ok_or("No published download is available for this app and platform yet. Open the release page to check manually.")?;
-    Ok((latest.0 > current).then_some(latest.1))
+    // The repository also contains single-product releases. A newer release for
+    // this product with a missing or unusable package must not look current.
+    let prefix = format!("{}_", product.name());
+    let (version, release) = releases
+        .into_iter()
+        .filter(|r| !r.draft && !r.prerelease && r.published_at.is_some())
+        .filter(|r| {
+            r.assets.iter().any(|a| a.name.starts_with(&prefix))
+                || !r
+                    .assets
+                    .iter()
+                    .any(|a| a.name.starts_with("7TXT_") || a.name.starts_with("Yedit_"))
+        })
+        .filter_map(|r| Some((Version::parse(&r.tag_name)?, r)))
+        .max_by(|a, b| a.0.cmp(&b.0))
+        .ok_or(
+            "No stable release was found for this app. Open the release page to check manually.",
+        )?;
+    let number = release.tag_name.trim_start_matches('v');
+    let asset = filenames(product, number, platform, architecture).into_iter().find_map(|name| {
+        let url = format!("{RELEASES}/download/{}/{name}", release.tag_name);
+        release.assets.iter().find(|a| a.name == name && a.state == "uploaded" && a.size > 0 && a.browser_download_url == url)
+    }).ok_or("This release has no verified download for your platform. Open the release page to check manually.")?;
+    Ok((version > current).then(|| Available {
+        id: release.tag_name.clone(),
+        version: Some(number.to_owned()),
+        title: format!("{} {} is available", product.name(), number),
+        notes: release
+            .body
+            .as_deref()
+            .unwrap_or("See the release page for details.")
+            .chars()
+            .take(12_000)
+            .collect(),
+        url: asset.browser_download_url.clone(),
+    }))
 }
 
 fn github_check(product: Product, installed: &str) -> Result<Option<Available>, String> {
@@ -302,24 +382,36 @@ fn info(app: &AppHandle, product: Product) -> Result<UpdateInfo, String> {
     #[cfg(target_os = "windows")]
     let (channel, installed_version) =
         windows::installation(product, &app.package_info().version.to_string())?;
+    #[cfg(target_os = "macos")]
+    let channel = if mac_store_build() {
+        Channel::MacStore
+    } else {
+        Channel::Github
+    };
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    let channel = Channel::Unsupported;
     #[cfg(not(target_os = "windows"))]
-    let (channel, installed_version) = (
-        if cfg!(target_os = "macos") {
-            Channel::Github
-        } else {
-            Channel::Unsupported
-        },
-        app.package_info().version.to_string(),
-    );
+    let installed_version = app.package_info().version.to_string();
+    #[cfg(target_os = "macos")]
+    let build = app
+        .config()
+        .bundle
+        .macos
+        .bundle_version
+        .as_deref()
+        .and_then(|n| n.parse().ok());
+    #[cfg(not(target_os = "macos"))]
+    let build = installed_version
+        .split('.')
+        .nth(3)
+        .and_then(|n| n.parse().ok())
+        .filter(|n| *n != 0);
     Ok(UpdateInfo {
         app_name: product.name().into(),
         installed_version,
+        build,
         channel,
-        releases_url: if matches!(channel, Channel::Store | Channel::Sideloaded) {
-            product.store_url()
-        } else {
-            RELEASES.into()
-        },
+        releases_url: product.releases(channel),
     })
 }
 
@@ -361,7 +453,14 @@ pub async fn updates_check(
         let product = Product::from_app(&app)?;
         let info = info(&app, product)?;
         let available = match info.channel {
-            Channel::Github => github_check(product, &info.installed_version)?,
+            Channel::Github => {
+                let version = match info.build {
+                    Some(n) => format!("{}.{n}", info.installed_version),
+                    None => info.installed_version.clone(),
+                };
+                github_check(product, &version)?
+            },
+            Channel::MacStore => return Err("Updates are managed by the Mac App Store.".into()),
             #[cfg(target_os = "windows")]
             Channel::Store => windows::check(product, parent)?,
             Channel::Sideloaded => return Err("This package wasn't signed by Microsoft Store. Open the Store to install its supported edition.".into()),
@@ -385,7 +484,9 @@ pub async fn updates_open(app: AppHandle, destination: Destination) -> Result<()
     tauri::async_runtime::spawn_blocking(move || {
         let product = Product::from_app(&app)?;
         let url = match destination {
-            Destination::Releases => info(&app, product)?.releases_url,
+            Destination::Releases => info(&app, product)?
+                .releases_url
+                .ok_or("No listing is available for this edition.")?,
             Destination::Download => app
                 .state::<UpdateService>()
                 .report
@@ -426,6 +527,121 @@ mod tests {
             arch,
         )
     }
+    #[test]
+    fn channels_match_each_shipping_manifest() {
+        let packages: serde_json::Value =
+            serde_json::from_str(include_str!("../packaging/windows/msix/products.json")).unwrap();
+        for (product, config, package) in [
+            (
+                Product::SevenTxt,
+                include_str!("../7txt/src-tauri/tauri.conf.json"),
+                include_str!("../7txt/package.json"),
+            ),
+            (
+                Product::Yedit,
+                include_str!("../src-tauri/tauri.conf.json"),
+                include_str!("../package.json"),
+            ),
+        ] {
+            let config: serde_json::Value = serde_json::from_str(config).unwrap();
+            let package: serde_json::Value = serde_json::from_str(package).unwrap();
+            assert_eq!(
+                Product::from_identifier(config["identifier"].as_str().unwrap()),
+                Ok(product)
+            );
+            assert_eq!(config["productName"], product.name());
+            assert_eq!(config["version"], package["version"]);
+            let msix = &packages[product.name()];
+            assert_eq!(
+                msix["packageVersion"],
+                format!("{}.0", config["version"].as_str().unwrap())
+            );
+            assert_eq!(msix["identityName"], product.store_identity());
+            assert_eq!(msix["publisher"], STORE_PUBLISHER);
+            let id = msix["storeId"].as_str().unwrap();
+            assert_eq!(product.store_id(), id);
+            assert_eq!(
+                product.releases(Channel::Store),
+                Some(format!("https://apps.microsoft.com/detail/{id}"))
+            );
+            assert_eq!(
+                product.feedback(Channel::Store),
+                Some((
+                    "Rate on Microsoft Store",
+                    format!("ms-windows-store://review/?ProductId={id}")
+                ))
+            );
+            assert_eq!(
+                product.feedback(Channel::Github),
+                Some(("Star on GitHub", "https://github.com/gokcol/Editor".into()))
+            );
+            assert_eq!(
+                product.releases(Channel::Github),
+                Some(format!("{REPOSITORY}/releases"))
+            );
+            assert_eq!(
+                product.releases(Channel::Sideloaded),
+                product.releases(Channel::Store)
+            );
+            assert_eq!(product.feedback(Channel::Sideloaded), None);
+            assert_eq!(product.feedback(Channel::Unsupported), None);
+            assert_eq!(product.releases(Channel::MacStore), product.apple_url());
+            assert_eq!(
+                product.feedback(Channel::MacStore),
+                product.apple_url().map(|url| (
+                    "Rate on the Mac App Store",
+                    format!("{url}?action=write-review")
+                ))
+            );
+        }
+        assert!(Product::from_identifier("unknown").is_err());
+        for invalid in ["", "0", "0123", "123?x", "123/abc", "9PB1F4G8F3WH"] {
+            assert!(apple_listing(invalid).is_none());
+        }
+        assert_eq!(
+            apple_listing("123"),
+            Some("https://apps.apple.com/app/id123".into())
+        );
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn mac_distribution_feature_controls_test_executable() {
+        assert_eq!(mac_store_build(), cfg!(feature = "mac-app-store"));
+    }
+
+    #[test]
+    fn verifies_the_newest_app_release_including_numeric_build() {
+        for product in [Product::SevenTxt, Product::Yedit] {
+            let other = if product == Product::SevenTxt {
+                Product::Yedit
+            } else {
+                Product::SevenTxt
+            };
+            let installed = release("v1.0.6", product, "macos", "aarch64");
+            let mut latest = release("v1.0.6.10", product, "macos", "aarch64");
+            let separate = release("v2.0.0", other, "macos", "aarch64");
+            let check = |r| {
+                evaluate(
+                    &[installed.clone(), r, separate.clone()],
+                    product,
+                    "1.0.6.9",
+                    "macos",
+                    "aarch64",
+                )
+            };
+            assert_eq!(
+                check(latest.clone()).unwrap().unwrap().version.unwrap(),
+                "1.0.6.10"
+            );
+            latest["assets"][0]["state"] = "new".into();
+            assert!(check(latest.clone()).is_err());
+            latest["assets"] = serde_json::json!([]);
+            assert!(check(latest).is_err());
+            assert!(check(release("v1.0.7", product, "windows", "x86_64")).is_err());
+        }
+    }
+
     #[test]
     fn numeric_versions_and_stable_tags() {
         assert!(Version::parse("2.10.0") > Version::parse("v2.9.9"));

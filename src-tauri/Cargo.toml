@@ -1,6 +1,6 @@
 [package]
 name = "yedit"
-version = "1.0.6"
+version = "1.0.7"
 description = "A local source-first editor for diagrams, documents, data, and code."
 authors = ["Orhan Gökçöl"]
 license = "MIT"
@@ -44,3 +44,6 @@ ureq = { version = "=3.5.1", default-features = false, features = ["rustls"] }
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.61.3", features = ["ApplicationModel", "Services_Store", "Win32_Foundation", "Win32_Storage_Packaging_Appx", "Win32_System_WinRT", "Win32_UI_Shell"] }
 windows-sys = { version = "0.61", features = ["Win32_Storage_FileSystem", "Win32_Foundation"] }
+
+[features]
+mac-app-store = []

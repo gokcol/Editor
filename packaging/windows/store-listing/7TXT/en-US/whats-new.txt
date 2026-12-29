@@ -1,1 +1,1 @@
-Fixed a blank page when printing plain text. Print now includes your unsaved edits. Long Markdown documents print across pages with formatting, and your current view stays open.
+Find tutorials, keyboard shortcuts and offline release notes in Help. Adjust writing preferences together in Settings. Keep your selection when returning from Help or the Command Palette, including in Visual Markdown. About now links to Microsoft Store for updates and reviews.
