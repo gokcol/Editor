@@ -4,7 +4,7 @@ Windows 11 x64. Free, all supported markets, matching the existing app setup.
 Description: description.txt. Short description: short-description.txt.
 Release notes: whats-new.txt. Feature/keyword files contain one item per line.
 Privacy: https://github.com/gokcol/Editor/blob/main/PRIVACY.md
-Website: https://github.com/gokcol/Editor
+Website: https://7txt.gokcol.online/
 Support: https://github.com/gokcol/Editor/issues
 Reviewer notes: reviewer-notes.txt.
 Screenshots and captions: screenshots.json and assets/. Captures are genuine Windows renderer output; provenance includes hashes and the producing workflow.

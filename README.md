@@ -1,14 +1,17 @@
 # Editor — 7TXT and Yedit
 
-Two desktop editors built with Tauri and Rust for macOS and Windows:
+Two desktop editors built with Tauri and Rust for macOS and Windows.
 
-- **7TXT** is a lightweight text and Markdown editor for everyday files.
-- **Yedit** is a source editor for code, diagrams, documents, and structured data.
+- [**7TXT**](https://7txt.gokcol.online/) is a lightweight text and Markdown editor for everyday files.
+- [**Yedit**](https://yedit.gokcol.online/) is a source editor for code, diagrams, documents, and structured data.
 
+[Compare the editors](https://editor.gokcol.online/) ·
 [Download releases](https://github.com/gokcol/Editor/releases) ·
 [7TXT guide](7txt/README.md) · [Platform support and packaging](RELEASING.md)
 
 ## Yedit
+
+[Yedit website](https://yedit.gokcol.online/) · [Features](https://yedit.gokcol.online/#features) · [Mermaid quick start](https://yedit.gokcol.online/#guide)
 
 For quick `.txt` and Markdown editing, the same workspace also contains the
 separate lightweight native app in [`7txt`](7txt/README.md). It is intentionally

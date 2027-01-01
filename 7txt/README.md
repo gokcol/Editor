@@ -3,7 +3,8 @@
 7TXT is Yedit's deliberately small, independent companion: a desktop editor for macOS and Windows
 for `.txt`, `.md`, and `.markdown` files.
 
-[Download releases](https://github.com/gokcol/Editor/releases).
+[7TXT website](https://7txt.gokcol.online/) · [Features](https://7txt.gokcol.online/#features) · [Markdown quick start](https://7txt.gokcol.online/#guide) · [Compare with Yedit](https://editor.gokcol.online/#compare) · [Download releases](https://github.com/gokcol/Editor/releases)
+
 See [platform support](../RELEASING.md) for installers, signing, and optional features.
 
 It provides local open/save, recent files, undo/redo, find, cursor and document
